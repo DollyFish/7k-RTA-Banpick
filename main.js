@@ -3,27 +3,69 @@ const $ = id => document.getElementById(id);
 const sides = ["ทีมน้ำเงิน", "ทีมแดง"];
 const sideLabels = ["น้ำเงิน", "แดง"];
 const actionLabels = { "แบน": "Ban", "เลือก": "Pick" };
-const phases = [
-  ["Ban 1", "แบน", [[0, 1], [1, 1]]],
-  ["Pick 1", "เลือก", [[0, 1]]],
-  ["Pick 2", "เลือก", [[1, 2], [0, 2]]],
-  ["Pick 3", "เลือก", [[1, 1]]],
-  ["Ban 2", "แบน", [[0, 1], [1, 1]]],
-  ["Pick 4", "เลือก", [[1, 1]]],
-  ["Pick 5", "เลือก", [[0, 2]]],
-  ["Pick 6", "เลือก", [[1, 1]]]
-];
-const turnEnds = new Set([0]);
-const turns = phases.flatMap(([, action, groups], phase) => groups.flatMap(([side, count]) =>
-  Array.from({ length: count }, () => ({ side, action, phase, count }))
-));
-let turnOffset = 0;
-while (turnOffset < turns.length) {
-  turnOffset += turns[turnOffset].count;
-  turnEnds.add(turnOffset);
-}
-const turnDuration = 60000;
+const DEFAULT_PRESET_ID = "sennon-cup";
+const DEFAULT_PRESET_NAME = "เสนนท์ คัพ";
+const DEFAULT_CONFIG = { ban1: 1, ban2: 1, banSeconds: 60, pickSeconds: 60 };
+const presetStoreKey = "7k-rta-presets";
 const revealDuration = 2000;
+let roomConfig = { ...DEFAULT_CONFIG };
+let phases = [];
+let turnEnds = new Set([0]);
+let turns = [];
+let totalBans = 2;
+
+function sanitizeConfig(raw) {
+  const ban1 = Number.isSafeInteger(raw?.ban1) && raw.ban1 >= 0 && raw.ban1 <= 10000 ? raw.ban1 : DEFAULT_CONFIG.ban1;
+  const ban2 = Number.isSafeInteger(raw?.ban2) && raw.ban2 >= 0 && raw.ban2 <= 10000 ? raw.ban2 : DEFAULT_CONFIG.ban2;
+  const banSeconds = Number.isSafeInteger(raw?.banSeconds) && raw.banSeconds >= 1 && raw.banSeconds <= 999 ? raw.banSeconds : DEFAULT_CONFIG.banSeconds;
+  const pickSeconds = Number.isSafeInteger(raw?.pickSeconds) && raw.pickSeconds >= 1 && raw.pickSeconds <= 999 ? raw.pickSeconds : DEFAULT_CONFIG.pickSeconds;
+  return { ban1, ban2, banSeconds, pickSeconds };
+}
+function isValidConfigPayload(raw) {
+  return raw && typeof raw === "object" &&
+    Number.isSafeInteger(raw.ban1) && raw.ban1 >= 0 && raw.ban1 <= 10000 &&
+    Number.isSafeInteger(raw.ban2) && raw.ban2 >= 0 && raw.ban2 <= 10000 &&
+    Number.isSafeInteger(raw.banSeconds) && raw.banSeconds >= 1 && raw.banSeconds <= 999 &&
+    Number.isSafeInteger(raw.pickSeconds) && raw.pickSeconds >= 1 && raw.pickSeconds <= 999;
+}
+function banGroups(count) {
+  return Array.from({ length: count }, () => [[0, 1], [1, 1]]).flat();
+}
+function computeDraftPlan(raw) {
+  const cfg = sanitizeConfig(raw);
+  const list = [];
+  if (cfg.ban1 > 0) list.push(["Ban 1", "แบน", banGroups(cfg.ban1)]);
+  list.push(
+    ["Pick 1", "เลือก", [[0, 1]]],
+    ["Pick 2", "เลือก", [[1, 2], [0, 2]]],
+    ["Pick 3", "เลือก", [[1, 1]]]
+  );
+  if (cfg.ban2 > 0) list.push(["Ban 2", "แบน", banGroups(cfg.ban2)]);
+  list.push(
+    ["Pick 4", "เลือก", [[1, 1]]],
+    ["Pick 5", "เลือก", [[0, 2]]],
+    ["Pick 6", "เลือก", [[1, 1]]]
+  );
+  const nextTurns = list.flatMap(([, action, groups], phase) => groups.flatMap(([side, count]) =>
+    Array.from({ length: count }, () => ({ side, action, phase, count }))
+  ));
+  const ends = new Set([0]);
+  let offset = 0;
+  while (offset < nextTurns.length) {
+    offset += nextTurns[offset].count;
+    ends.add(offset);
+  }
+  return { config: cfg, phases: list, turns: nextTurns, turnEnds: ends, totalBans: cfg.ban1 + cfg.ban2 };
+}
+function applyConfig(raw) {
+  const plan = computeDraftPlan(raw);
+  roomConfig = plan.config;
+  phases = plan.phases;
+  turns = plan.turns;
+  turnEnds = plan.turnEnds;
+  totalBans = plan.totalBans;
+}
+applyConfig(DEFAULT_CONFIG);
 const heroTypes = {
   all: ["ทั้งหมด", "", ""],
   attack: ["โจมตี", "⚔", "Attack"],
@@ -87,10 +129,29 @@ function randomToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(20)), b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
 }
 function isPlayer() { return seat === 0 || seat === 1; }
+let lobbyMode = "local";
+let selectedPresetId = DEFAULT_PRESET_ID;
+let customPresets = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(presetStoreKey) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(p => p && typeof p.id === "string" && typeof p.name === "string" && p.id !== DEFAULT_PRESET_ID && p.name.trim())
+      .map(p => ({ id: p.id.slice(0, 40), name: p.name.trim().slice(0, 32), config: sanitizeConfig(p.config) }));
+  } catch { return []; }
+})();
+function saveCustomPresets() {
+  try { localStorage.setItem(presetStoreKey, JSON.stringify(customPresets)); } catch { }
+}
+function allPresets() {
+  return [{ id: DEFAULT_PRESET_ID, name: DEFAULT_PRESET_NAME, builtin: true, config: { ...DEFAULT_CONFIG } }, ...customPresets];
+}
+function configsEqual(a, b) {
+  return a.ban1 === b.ban1 && a.ban2 === b.ban2 && a.banSeconds === b.banSeconds && a.pickSeconds === b.pickSeconds;
+}
 let deadline = null, pausedTime = 0, completionShown = false, heroType = "all";
 let reveal = null;
 let lastStatus = "กำลังโหลดฮีโร่จาก 7K Atlas";
-let atlasFrame;
+let atlasFrame, atlasTimer = null;
 
 function node(tag, css, words) {
   const el = document.createElement(tag);
@@ -108,6 +169,13 @@ function turnSide(turn) {
 }
 function describeTurn(turn) {
   return turnSide(turn) + " · " + actionLabels[turn.action] + " " + turn.count + " ตัว";
+}
+function durationForTurn(turn) {
+  if (!turn) return 0;
+  return (turn.action === "แบน" ? roomConfig.banSeconds : roomConfig.pickSeconds) * 1000;
+}
+function maxTurnDurationMs(cfg = roomConfig) {
+  return Math.max(cfg.banSeconds, cfg.pickSeconds, 1) * 1000;
 }
 function revealTimeLeft() { return reveal ? Math.max(0, reveal.endsAt - performance.now()) : 0; }
 function timeLeft() {
@@ -129,8 +197,8 @@ function validSelection(ids, turn, complete) {
     (!complete || ids.length === turn.count) && new Set(ids).size === ids.length &&
     ids.every(id => roster.has(id) && !moves.includes(id));
 }
-function validHistory(history) {
-  return Array.isArray(history) && turnEnds.has(history.length) &&
+function validHistory(history, allowedEnds = turnEnds) {
+  return Array.isArray(history) && allowedEnds.has(history.length) &&
     new Set(history).size === history.length && history.every(id => roster.has(id));
 }
 function teamHeroes(side, action, count = moves.length) {
@@ -167,7 +235,9 @@ function panel(side) {
   }
   header.append(node("h2", "", playerName(side)), note);
   team.replaceChildren(header);
-  for (const [action, total] of [["เลือก", 5], ["แบน", 2]]) {
+  const groups = [["เลือก", 5]];
+  if (totalBans > 0) groups.push(["แบน", totalBans]);
+  for (const [action, total] of groups) {
     const heroes = teamHeroes(side, action, presentedMoves());
     team.append(node("p", "count", action + "  " + heroes.length + " / " + total));
     const list = node("ol", "slots");
@@ -227,7 +297,8 @@ function renderSpectatorLive() {
   head.append(pill, hint);
 
   const cardsBox = node("div", "spectator-cards");
-  if (count > 1) cardsBox.classList.add("double");
+  if (count === 2) cardsBox.classList.add("double");
+  else if (count >= 3) cardsBox.classList.add("multi");
 
   for (let i = 0; i < count; i++) {
     const heroId = activeHeroes[i];
@@ -358,9 +429,11 @@ function renderBarBans() {
   const moveCount = presentedMoves();
   for (const side of [0, 1]) {
     const container = side === 0 ? blueBarBans : redBarBans;
+    container.style.setProperty("--ban-count", String(Math.max(1, totalBans)));
+    container.dataset.empty = totalBans === 0 ? "1" : "0";
     const heroes = teamHeroes(side, "แบน", moveCount);
     const slots = [];
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < totalBans; i++) {
       const hero = heroes[i];
       const slot = node("div", "bar-ban-slot" + (hero ? " filled" : ""));
       if (hero) {
@@ -402,8 +475,11 @@ function showReveal(duration) {
   const popup = $("draft-reveal");
   popup.dataset.side = String(turn.side);
   popup.style.setProperty("--reveal-time", duration + "ms");
+  const panelEl = popup.querySelector(".reveal-panel");
+  const revealed = moves.slice(from);
+  if (panelEl) panelEl.classList.toggle("multi", revealed.length > 2);
   $("reveal-title").textContent = turnSide(turn) + " · " + actionLabels[turn.action];
-  $("reveal-heroes").replaceChildren(...moves.slice(from).map(id => {
+  $("reveal-heroes").replaceChildren(...revealed.map(id => {
     const hero = roster.get(id);
     const card = node("li", "reveal-card");
     card.classList.toggle("banned", turn.action === "แบน");
@@ -440,7 +516,9 @@ function showMatch() {
 function renderPhases(moveCount) {
   const active = started ? moveCount : -1;
   let offset = 0;
-  $("phase-list").replaceChildren(...phases.map(([name, action, groups]) => {
+  const list = $("phase-list");
+  list.style.setProperty("--phase-cols", String(Math.max(1, phases.length)));
+  list.replaceChildren(...phases.map(([name, action, groups]) => {
     const end = offset + groups.reduce((total, [, count]) => total + count, 0);
     const item = node("li", active >= end ? "done" : active >= offset ? "now" : "");
     item.append(node("span", "phase-name", name));
@@ -458,12 +536,84 @@ function renderPhases(moveCount) {
     return item;
   }));
 }
+function renderLobby(saved, waiting) {
+  if (seat === HOST) lobbyMode = "host";
+  const showLobby = !started && !isPlayer();
+  $("lobby-panel").hidden = !showLobby;
+  if (!showLobby) return;
+
+  const isHostTab = lobbyMode === "host";
+  $("mode-local").classList.toggle("active", !isHostTab);
+  $("mode-local").setAttribute("aria-selected", String(!isHostTab));
+  $("mode-spectator").classList.toggle("active", isHostTab);
+  $("mode-spectator").setAttribute("aria-selected", String(isHostTab));
+  $("mode-local").disabled = seat === HOST && started;
+
+  $("spectator-room-box").hidden = !isHostTab;
+  $("resume-hint").hidden = isHostTab || seat !== -1 || !saved?.code;
+  $("resume-quick").disabled = !roster.size;
+
+  const presets = allPresets();
+  const select = $("preset-select");
+  select.replaceChildren(...presets.map(p => {
+    const opt = node("option", "", p.name);
+    opt.value = p.id;
+    return opt;
+  }));
+  const matchedPreset = presets.find(p => p.id === selectedPresetId) || presets[0];
+  select.value = matchedPreset.id;
+  const isExactMatch = configsEqual(matchedPreset.config, roomConfig);
+  const badge = $("preset-badge");
+  badge.textContent = isExactMatch ?
+    (matchedPreset.builtin ? "ค่าเริ่มต้น" : "กำลังใช้งาน") :
+    "ปรับแต่งเอง (ยังไม่บันทึก)";
+  badge.classList.toggle("modified", !isExactMatch);
+  $("preset-update-btn").hidden = isExactMatch || Boolean(matchedPreset.builtin);
+  $("preset-delete-btn").hidden = Boolean(matchedPreset.builtin);
+
+  for (const [id, val] of [
+    ["ban1-count", roomConfig.ban1],
+    ["ban2-count", roomConfig.ban2],
+    ["ban-seconds", roomConfig.banSeconds],
+    ["pick-seconds", roomConfig.pickSeconds]
+  ]) {
+    const el = $(id);
+    if (el && document.activeElement !== el && el.value !== String(val)) el.value = String(val);
+  }
+
+  const summary = $("lobby-summary");
+  const chips = node("div", "lobby-phase-chips");
+  for (const [name, action, groups] of phases) {
+    const perSide = groups.reduce((sum, [side, c]) => sum + (side === 0 ? c : 0), 0);
+    const label = action === "แบน" ?
+      name + (perSide > 1 ? " (สลับแบนฝั่งละ " + perSide + ")" : " (แบนฝั่งละ 1)") :
+      name;
+    const chip = node("span", "phase-chip " + (action === "แบน" ? "ban" : "pick"), label);
+    chips.append(chip);
+  }
+  const meta = node("p", "lobby-meta",
+    "แบนฝั่งละ " + totalBans + " ตัว · เลือกฝั่งละ 5 ตัว · รวม " + turns.length + " เทิร์น · เวลาแบน " +
+    roomConfig.banSeconds + " วิ / Pick " + roomConfig.pickSeconds + " วิ");
+  summary.replaceChildren(chips, meta);
+
+  let hint = "";
+  if (!roster.size) hint = "กำลังโหลดคลังฮีโร่จาก 7K Atlas…";
+  else if (roster.size < turns.length) hint = "จำนวนฮีโร่ที่ต้องใช้ (" + turns.length + " ตัว) เกินจำนวนในคลัง (" + roster.size + " ตัว)";
+  else if (isHostTab && seat !== HOST) hint = "กด \"สร้างห้องออนไลน์\" ด้านบนเพื่อรับลิงก์เชิญผู้เล่น";
+  else if (seat === HOST && !networkReady) hint = "รอผู้เล่นเข้าห้องครบ 2 ฝั่ง (" + waiting + "/2)";
+  $("start-hint").textContent = hint;
+}
 function render() {
   const isSpectatorDraft = seat === HOST && started;
+  const showDraftBoard = started || isPlayer();
   document.body.classList.toggle("spectator-draft", isSpectatorDraft);
   $("spectator-live").hidden = !isSpectatorDraft;
   $("roster-title").hidden = isSpectatorDraft;
-  $("phase-list").hidden = isSpectatorDraft;
+  $("phase-list").hidden = isSpectatorDraft || !showDraftBoard;
+  const barEl = document.querySelector(".bar");
+  if (barEl) barEl.hidden = !showDraftBoard;
+  const boardEl = document.querySelector(".board");
+  if (boardEl) boardEl.hidden = !showDraftBoard;
   const filtersEl = document.querySelector(".filters");
   if (filtersEl) filtersEl.hidden = isSpectatorDraft;
   $("hero-types").hidden = isSpectatorDraft;
@@ -472,6 +622,13 @@ function render() {
   if (confirmEl) confirmEl.hidden = isSpectatorDraft;
   const footerEl = document.querySelector("footer");
   if (footerEl) footerEl.hidden = isSpectatorDraft;
+  const refreshBtn = $("refresh-roster");
+  if (refreshBtn) {
+    refreshBtn.hidden = started || isPlayer();
+    refreshBtn.disabled = started;
+  }
+  const atlasBadge = $("atlas-badge");
+  if (atlasBadge) atlasBadge.hidden = isSpectatorDraft;
 
   const resetBtn = $("reset");
   const topHeader = document.querySelector(".top");
@@ -496,7 +653,7 @@ function render() {
         isPlayer() && stopped ? "เข้าห้องไม่ได้" :
           isPlayer() && !networkReady ? "กำลังเชื่อมต่อห้อง…" :
             isPlayer() && !(online[0] && online[1]) ? (started ? "อีกฝั่งหลุด · หยุดเวลาไว้" : "รอผู้เล่นอีกฝั่งเข้าห้อง") :
-              !started ? (isPlayer() ? "รอผู้ชมเริ่มดราฟ" : "ตั้งชื่อผู้เล่นแล้วกดเริ่มดราฟ") :
+              !started ? (isPlayer() ? "รอผู้ชมเริ่มดราฟ" : "ตั้งค่าห้องแล้วกดเริ่มดราฟ") :
                 "ตอนนี้ · " + describeTurn(turn);
   $("turn").textContent = title;
   $("turn").dataset.side = String(started ? turn?.side ?? "" : "");
@@ -506,21 +663,22 @@ function render() {
   nextLabel.dataset.side = String(next?.side ?? "");
   nextLabel.textContent = next ? (started ? "ถัดไป · " : "เทิร์นแรก · ") + describeTurn(next) : "จบดราฟหลังเทิร์นนี้";
   $("step").textContent = moveCount + " / " + turns.length;
-  $("setup").hidden = started;
+  $("setup").hidden = started || isPlayer();
   for (const [side, id] of ["blue-name", "red-name"].entries()) {
     const input = $(id);
     input.readOnly = isPlayer();
     if (input.value !== playerNames[side]) input.value = playerNames[side];
   }
   $("start").hidden = isPlayer();
-  $("start").disabled = roster.size < turns.length || (seat === HOST && !networkReady);
-  $("reset").hidden = isPlayer();
+  $("start").disabled = !roster.size || roster.size < turns.length || (lobbyMode === "host" && seat !== HOST) || (seat === HOST && !networkReady);
+  $("reset").hidden = isPlayer() || !started;
   $("reset").disabled = !started || pending;
   $("connection").textContent = seat === -1 ? "เล่นเครื่องเดียว" :
     seat === HOST ? (started ? "โหมดผู้ชม (Live Draft)" : "ห้องออนไลน์ · คุณเป็นผู้ชม/คุมห้อง") :
       "ผู้เล่นฝั่ง" + sideLabels[seat] + (networkReady ? " · เชื่อมต่อแล้ว" : " · กำลังเชื่อมต่อ");
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(hostStoreKey) || "null"); } catch { }
+  renderLobby(saved, waiting);
   $("create").hidden = seat !== -1;
   $("create").disabled = !roster.size;
   $("resume").hidden = seat !== -1 || !saved?.code;
@@ -577,8 +735,12 @@ function putRoster(items) {
     card.append(node("small", "tag"));
     return card;
   }));
+  const badge = $("atlas-badge");
+  if (badge) badge.textContent = roster.size ? "คลังฮีโร่ 7K Atlas: " + roster.size + " ตัว" : "โหลดคลังฮีโร่ไม่สำเร็จ";
+  const refreshBtn = $("refresh-roster");
+  if (refreshBtn) refreshBtn.disabled = started;
   setStatus(!roster.size ? "โหลดคลังฮีโร่ไม่ได้ ลองรีเฟรชหน้า" :
-    roster.size < turns.length ? "คลังฮีโร่ไม่พอสำหรับเริ่มดราฟ ลองรีเฟรชหน้า" : "");
+    roster.size < turns.length ? "คลังฮีโร่ไม่พอสำหรับเริ่มดราฟ (" + roster.size + "/" + turns.length + " ตัว)" : "");
   render();
   if (roster.size && joinInfo && isPlayer() && !peer) joinRoom();
 }
@@ -587,13 +749,14 @@ function advanceTurn(ids) {
   revision++;
   selected = []; remoteSelected = [[], []]; pending = false;
   showReveal(revealDuration);
-  setCountdown(turnDuration);
+  setCountdown(durationForTurn(current()));
 }
 function sendState() {
   if (seat !== HOST) return;
   const payload = {
     kind: "state", moves, revision, playerNames, started, remaining: timeLeft(),
-    revealRemaining: revealTimeLeft(), notice: lastStatus, online: online.slice(), running: deadline !== null
+    revealRemaining: revealTimeLeft(), notice: lastStatus, online: online.slice(), running: deadline !== null,
+    config: { ...roomConfig }
   };
   for (const channel of seatLinks) if (channel?.open) { try { channel.send(payload); } catch { } }
   saveHost();
@@ -602,7 +765,8 @@ function saveHost() {
   if (seat !== HOST) return;
   try {
     localStorage.setItem(hostStoreKey, JSON.stringify({
-      code: roomCode, tokens, bound, moves, revision, playerNames, started, remaining: timeLeft()
+      code: roomCode, tokens, bound, moves, revision, playerNames, started, remaining: timeLeft(),
+      config: { ...roomConfig }
     }));
   } catch { }
 }
@@ -641,7 +805,12 @@ function resetDraft() {
 }
 function startDraft(event) {
   event.preventDefault();
-  if (started || isPlayer() || roster.size < turns.length || (seat === HOST && !networkReady)) return;
+  if (started || isPlayer()) return;
+  applyConfig(readConfigInputs());
+  if (roster.size < turns.length || (seat === HOST && !networkReady)) {
+    render();
+    return;
+  }
   if (seat === HOST) {
     try {
       if (document.documentElement.requestFullscreen) {
@@ -653,7 +822,7 @@ function startDraft(event) {
   }
   playerNames = playerNames.map(name => name.trim());
   started = true; revision++;
-  setCountdown(turnDuration);
+  setCountdown(durationForTurn(turns[0]));
   setStatus("");
   sendState();
   render();
@@ -684,7 +853,7 @@ function localMode(message) {
   }
   const remaining = timeLeft();
   closeEverything();
-  seat = -1; networkReady = false; pending = false; peerOpen = false;
+  seat = -1; lobbyMode = "local"; networkReady = false; pending = false; peerOpen = false;
   online = [false, false]; roomCode = ""; joinInfo = null; stopped = false;
   selected = []; remoteSelected = [[], []];
   setCountdown(remaining);
@@ -813,16 +982,22 @@ function openHostPeer() {
 function createRoom(saved) {
   if (!roster.size || seat !== -1) return;
   closeEverything();
-  seat = HOST; peerOpen = false; hostRetry = 0; networkReady = false;
+  seat = HOST; lobbyMode = "host"; peerOpen = false; hostRetry = 0; networkReady = false;
   online = [false, false]; seatLinks = [null, null]; remoteSelected = [[], []]; selected = []; pending = false;
   clearReveal();
-  if (saved && codePattern.test(saved.code) && validHistory(saved.moves)) {
+  const savedConfig = saved && isValidConfigPayload(saved.config) ? saved.config : roomConfig;
+  const savedPlan = computeDraftPlan(savedConfig);
+  if (saved && codePattern.test(saved.code) && validHistory(saved.moves, savedPlan.turnEnds)) {
+    applyConfig(savedConfig);
+    const matchingPreset = allPresets().find(p => configsEqual(p.config, roomConfig));
+    if (matchingPreset) selectedPresetId = matchingPreset.id;
     roomCode = saved.code;
     tokens = saved.tokens; bound = saved.bound || [null, null];
     moves = saved.moves; revision = (saved.revision || 0) + 1;
     playerNames = Array.isArray(saved.playerNames) ? saved.playerNames : ["", ""];
     started = Boolean(saved.started);
-    setCountdown(Math.min(turnDuration, Math.max(0, Number(saved.remaining) || turnDuration)));
+    const maxDur = maxTurnDurationMs();
+    setCountdown(Math.min(maxDur, Math.max(0, Number(saved.remaining) || durationForTurn(current()) || maxDur)));
     setStatus("กำลังเปิดห้องเดิม…");
   } else {
     roomCode = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
@@ -928,16 +1103,22 @@ function connectPlayer(channel) {
     }
     if (payload.kind !== "state") return;
     const delay = payload.revealRemaining ?? 0;
-    if (!validHistory(payload.moves) || !Number.isSafeInteger(payload.revision) || payload.revision < 0 ||
+    const nextConfig = payload.config === undefined ? DEFAULT_CONFIG : payload.config;
+    if (!isValidConfigPayload(nextConfig)) return;
+    const nextPlan = computeDraftPlan(nextConfig);
+    const maxDur = Math.max(nextConfig.banSeconds, nextConfig.pickSeconds, 1) * 1000;
+    if (!validHistory(payload.moves, nextPlan.turnEnds) || !Number.isSafeInteger(payload.revision) || payload.revision < 0 ||
       (networkReady && payload.revision < revision) || typeof payload.started !== "boolean" ||
       (!payload.started && payload.moves.length) || !Number.isFinite(payload.remaining) ||
-      payload.remaining < 0 || payload.remaining > turnDuration ||
+      payload.remaining < 0 || payload.remaining > maxDur ||
       !Number.isFinite(delay) || delay < 0 || delay > revealDuration + 500 ||
       !Array.isArray(payload.playerNames) ||
       payload.playerNames.length !== 2 || payload.playerNames.some(name => typeof name !== "string" || name.length > 32) ||
       !Array.isArray(payload.online) || payload.online.length !== 2) return;
     clearTimeout(clock);
-    const newState = !networkReady || revision !== payload.revision;
+    const configChanged = !configsEqual(roomConfig, nextPlan.config);
+    applyConfig(nextConfig);
+    const newState = !networkReady || revision !== payload.revision || configChanged;
     if (newState || pending) selected = [];
     networkReady = true; pending = false;
     moves = payload.moves; revision = payload.revision;
@@ -1002,6 +1183,156 @@ for (const [side, id] of ["blue-name", "red-name"].entries()) {
     render();
   };
 }
+function readConfigInputs() {
+  const parseNonNeg = (id, fallback) => {
+    const n = Number.parseInt($(id)?.value ?? "", 10);
+    return Number.isSafeInteger(n) && n >= 0 && n <= 10000 ? n : fallback;
+  };
+  const parseSec = (id, fallback) => {
+    const n = Number.parseInt($(id)?.value ?? "", 10);
+    return Number.isSafeInteger(n) && n >= 1 && n <= 999 ? n : fallback;
+  };
+  return {
+    ban1: parseNonNeg("ban1-count", roomConfig.ban1),
+    ban2: parseNonNeg("ban2-count", roomConfig.ban2),
+    banSeconds: parseSec("ban-seconds", roomConfig.banSeconds),
+    pickSeconds: parseSec("pick-seconds", roomConfig.pickSeconds)
+  };
+}
+function updateConfigFromLobby(normalizeInputs = false) {
+  if (isPlayer() || started) return;
+  const next = readConfigInputs();
+  const changed = !configsEqual(roomConfig, next);
+  applyConfig(next);
+  if (normalizeInputs) {
+    $("ban1-count").value = String(roomConfig.ban1);
+    $("ban2-count").value = String(roomConfig.ban2);
+    $("ban-seconds").value = String(roomConfig.banSeconds);
+    $("pick-seconds").value = String(roomConfig.pickSeconds);
+  }
+  if (changed && seat === HOST) revision++;
+  sendState();
+  render();
+}
+function resumeSavedRoom() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(hostStoreKey) || "null"); } catch { }
+  if (saved) createRoom(saved);
+}
+$("mode-local").onclick = () => {
+  if (isPlayer() || started) return;
+  if (seat === HOST) {
+    closeRoom();
+    return;
+  }
+  lobbyMode = "local";
+  render();
+};
+$("mode-spectator").onclick = () => {
+  if (isPlayer() || started) return;
+  lobbyMode = "host";
+  render();
+};
+$("preset-select").onchange = event => {
+  if (isPlayer() || started) return;
+  const id = event.target.value;
+  const found = allPresets().find(p => p.id === id);
+  if (!found) return;
+  selectedPresetId = found.id;
+  applyConfig(found.config);
+  $("ban1-count").value = String(roomConfig.ban1);
+  $("ban2-count").value = String(roomConfig.ban2);
+  $("ban-seconds").value = String(roomConfig.banSeconds);
+  $("pick-seconds").value = String(roomConfig.pickSeconds);
+  if (seat === HOST) revision++;
+  sendState();
+  render();
+};
+$("preset-new-btn").onclick = () => {
+  if (isPlayer() || started) return;
+  $("preset-create-row").hidden = false;
+  $("preset-name-input").value = "";
+  $("preset-name-input").focus();
+};
+$("preset-cancel-btn").onclick = () => {
+  $("preset-create-row").hidden = true;
+};
+function saveNewPreset() {
+  if (isPlayer() || started) return;
+  const rawName = $("preset-name-input").value.trim().slice(0, 32);
+  if (!rawName) { $("preset-name-input").focus(); return; }
+  if (rawName === DEFAULT_PRESET_NAME) {
+    setStatus("ไม่สามารถใช้ชื่อซ้ำกับ Preset เริ่มต้น \"" + DEFAULT_PRESET_NAME + "\" ได้");
+    $("preset-name-input").focus();
+    return;
+  }
+  const cfg = readConfigInputs();
+  applyConfig(cfg);
+  const existing = customPresets.find(p => p.name === rawName);
+  if (existing) {
+    existing.config = { ...roomConfig };
+    selectedPresetId = existing.id;
+  } else {
+    const id = "p-" + randomToken().slice(0, 12);
+    customPresets.push({ id, name: rawName, config: { ...roomConfig } });
+    selectedPresetId = id;
+  }
+  saveCustomPresets();
+  $("preset-create-row").hidden = true;
+  setStatus("บันทึก Preset \"" + rawName + "\" แล้ว");
+  render();
+}
+$("preset-save-btn").onclick = saveNewPreset;
+$("preset-name-input").onkeydown = event => {
+  if (event.key === "Enter") { event.preventDefault(); saveNewPreset(); }
+  else if (event.key === "Escape") { $("preset-create-row").hidden = true; }
+};
+$("preset-update-btn").onclick = () => {
+  if (isPlayer() || started) return;
+  const found = customPresets.find(p => p.id === selectedPresetId);
+  if (!found) return;
+  const cfg = readConfigInputs();
+  applyConfig(cfg);
+  found.config = { ...roomConfig };
+  saveCustomPresets();
+  setStatus("อัปเดต Preset \"" + found.name + "\" แล้ว");
+  render();
+};
+$("preset-delete-btn").onclick = () => {
+  if (isPlayer() || started) return;
+  const found = customPresets.find(p => p.id === selectedPresetId);
+  if (!found || !confirm("ลบ Preset \"" + found.name + "\" ?")) return;
+  customPresets = customPresets.filter(p => p.id !== found.id);
+  saveCustomPresets();
+  selectedPresetId = DEFAULT_PRESET_ID;
+  applyConfig(DEFAULT_CONFIG);
+  $("ban1-count").value = String(roomConfig.ban1);
+  $("ban2-count").value = String(roomConfig.ban2);
+  $("ban-seconds").value = String(roomConfig.banSeconds);
+  $("pick-seconds").value = String(roomConfig.pickSeconds);
+  if (seat === HOST) revision++;
+  sendState();
+  setStatus("ลบ Preset \"" + found.name + "\" แล้ว");
+  render();
+};
+for (const id of ["ban1-count", "ban2-count", "ban-seconds", "pick-seconds"]) {
+  $(id).oninput = () => updateConfigFromLobby(false);
+  $(id).onchange = () => updateConfigFromLobby(true);
+}
+for (const btn of document.querySelectorAll(".step-btn")) {
+  btn.onclick = () => {
+    if (isPlayer() || started) return;
+    const target = $(btn.dataset.target);
+    const delta = Number(btn.dataset.delta) || 0;
+    if (!target) return;
+    const min = target.min !== "" ? Number(target.min) : 0;
+    const max = target.max !== "" ? Number(target.max) : Infinity;
+    const currentVal = Number.parseInt(target.value, 10);
+    const base = Number.isFinite(currentVal) ? currentVal : min;
+    target.value = String(Math.min(max, Math.max(min, base + delta)));
+    updateConfigFromLobby(true);
+  };
+}
 $("search").oninput = $("tier").onchange = $("hide").onchange = updatePool;
 $("setup").onsubmit = startDraft;
 $("show-match").onclick = showMatch;
@@ -1011,11 +1342,9 @@ $("match-up").addEventListener("close", () => {
 $("confirm").onclick = confirmMove;
 $("reset").onclick = resetDraft;
 $("create").onclick = () => createRoom(null);
-$("resume").onclick = () => {
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(hostStoreKey) || "null"); } catch { }
-  if (saved) createRoom(saved);
-};
+$("resume").onclick = resumeSavedRoom;
+$("resume-quick").onclick = resumeSavedRoom;
+$("refresh-roster").onclick = () => loadAtlasRoster(true);
 $("leave").onclick = closeRoom;
 for (const box of $("invites").children) {
   const side = Number(box.dataset.side);
@@ -1050,25 +1379,40 @@ window.addEventListener("beforeunload", event => {
 
 function acceptAtlas(event) {
   if (event.source !== atlasFrame?.contentWindow || event.data?.kind !== "7k-atlas-rta") return;
-  window.removeEventListener("message", acceptAtlas);
   clearTimeout(atlasTimer);
-  atlasFrame.remove();
+  if (atlasFrame) { atlasFrame.remove(); atlasFrame = null; }
   putRoster(Array.isArray(event.data.items) ? event.data.items : []);
 }
 window.addEventListener("message", acceptAtlas);
-atlasFrame = document.createElement("iframe");
-atlasFrame.hidden = true;
-atlasFrame.setAttribute("sandbox", "allow-scripts");
-atlasFrame.title = "คลังฮีโร่ 7K Atlas";
-atlasFrame.srcdoc = '<script src="https://7katlas.com/COMBINE/codex_lite_heroes.js?v=6b83d460c5"><\/script><script>' +
-  'const items = typeof HEROES === "undefined" ? [] : HEROES.filter(h => h.status !== "unreleased").map(h => {' +
-  'const p=h.portraits||{}, src=p.awk||p.s6||p.s5||p.s4||p.s3;' +
-  'const type = typeof h.type === "string" ? h.type.trim().toLowerCase() : "";' +
-  'return {id:h.id,name:h.name_th||h.name,en:h.name,tier:h.rarity,type,image:src ? new URL(src,"https://7katlas.com/").href : ""};' +
-  '}); parent.postMessage({kind:"7k-atlas-rta",items},"*");<\/script>';
-const atlasTimer = setTimeout(() => {
-  if (!roster.size) setStatus("โหลดคลังฮีโร่นานกว่าปกติ ตรวจอินเทอร์เน็ตแล้วลองรีเฟรช");
-}, 12000);
-document.body.append(atlasFrame);
+
+function loadAtlasRoster(isManual = false) {
+  if (started) return;
+  clearTimeout(atlasTimer);
+  if (atlasFrame) { atlasFrame.remove(); atlasFrame = null; }
+  if (isManual) setStatus("กำลังอัปเดตข้อมูลและภาพฮีโร่ล่าสุดจาก 7K Atlas…");
+  const badge = $("atlas-badge");
+  if (badge) badge.textContent = "คลังฮีโร่: กำลังอัปเดต…";
+  const refreshBtn = $("refresh-roster");
+  if (refreshBtn) refreshBtn.disabled = true;
+
+  atlasFrame = document.createElement("iframe");
+  atlasFrame.hidden = true;
+  atlasFrame.setAttribute("sandbox", "allow-scripts");
+  atlasFrame.title = "คลังฮีโร่ 7K Atlas";
+  const cacheBust = Date.now();
+  atlasFrame.srcdoc = '<script src="https://7katlas.com/COMBINE/codex_lite_heroes.js?t=' + cacheBust + '"><\/script><script>' +
+    'const items = typeof HEROES === "undefined" ? [] : HEROES.filter(h => h.status !== "unreleased").map(h => {' +
+    'const p=h.portraits||{}, src=p.awk||p.s6||p.s5||p.s4||p.s3;' +
+    'const type = typeof h.type === "string" ? h.type.trim().toLowerCase() : "";' +
+    'return {id:h.id,name:h.name_th||h.name,en:h.name,tier:h.rarity,type,image:src ? new URL(src,"https://7katlas.com/").href : ""};' +
+    '}); parent.postMessage({kind:"7k-atlas-rta",items},"*");<\/script>';
+  atlasTimer = setTimeout(() => {
+    if (refreshBtn) refreshBtn.disabled = started;
+    if (!roster.size) setStatus("โหลดคลังฮีโร่นานกว่าปกติ ตรวจอินเทอร์เน็ตแล้วลองรีเฟรช");
+    else if (isManual) setStatus("อัปเดตคลังฮีโร่ไม่สำเร็จ กำลังใช้ข้อมูลเดิม (" + roster.size + " ตัว)");
+  }, 12000);
+  document.body.append(atlasFrame);
+}
+loadAtlasRoster(false);
 setInterval(tick, 200);
 render();

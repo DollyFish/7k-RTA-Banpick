@@ -11,32 +11,126 @@
 <body>
   <main>
     <header class="top">
-      <div>
+      <div class="top-title-wrap">
         <h1>7K RTA <span>Draft</span></h1>
-        <p id="connection">เล่นเครื่องเดียว</p>
+        <div class="top-meta">
+          <p id="connection">เล่นเครื่องเดียว</p>
+          <span id="atlas-badge" class="atlas-badge">คลังฮีโร่: กำลังโหลด…</span>
+          <button id="refresh-roster" type="button" class="mini-btn" title="ดึงข้อมูลและภาพฮีโร่ล่าสุดจาก 7K Atlas">↻ อัปเดตฮีโร่</button>
+        </div>
       </div><button id="reset" type="button">เริ่มใหม่</button>
     </header>
-    <div class="lobby">
-      <button id="create" type="button" class="gold">สร้างห้องออนไลน์ (ผู้ชม)</button>
-      <button id="resume" type="button" hidden>กลับเข้าห้องเดิม</button>
-      <span id="room-code" hidden></span>
-      <button id="leave" type="button" hidden>ปิดห้อง</button>
-    </div>
-    <div id="invites" class="invites" hidden>
-      <div class="invite" data-side="0"><span class="invite-label">ลิงก์ผู้เล่นฝั่งน้ำเงิน</span><span
-          class="invite-state"></span><button type="button" class="copy-link">คัดลอกลิงก์</button><button type="button"
-          class="renew-link" title="ลิงก์เก่าจะใช้ไม่ได้ และผู้เล่นฝั่งนี้จะถูกนำออก">สร้างลิงก์ใหม่</button></div>
-      <div class="invite" data-side="1"><span class="invite-label">ลิงก์ผู้เล่นฝั่งแดง</span><span
-          class="invite-state"></span><button type="button" class="copy-link">คัดลอกลิงก์</button><button type="button"
-          class="renew-link" title="ลิงก์เก่าจะใช้ไม่ได้ และผู้เล่นฝั่งนี้จะถูกนำออก">สร้างลิงก์ใหม่</button></div>
-    </div>
-    <form class="setup" id="setup" aria-label="ตั้งชื่อผู้เล่น">
-      <label class="blue-label" for="blue-name">ชื่อฝั่งน้ำเงิน<input id="blue-name" maxlength="32"
-          placeholder="ทีมน้ำเงิน" autocomplete="off"></label>
-      <label class="red-label" for="red-name">ชื่อฝั่งแดง<input id="red-name" maxlength="32" placeholder="ทีมแดง"
-          autocomplete="off"></label>
-      <button id="start" class="gold" type="submit" disabled>เริ่มดราฟ</button>
-    </form>
+    <section id="lobby-panel" class="lobby-panel" aria-label="ตั้งค่าห้องดราฟ">
+      <div class="mode-switch" role="tablist" aria-label="เลือกโหมดการเล่น">
+        <button id="mode-local" type="button" class="mode-tab active" role="tab" aria-selected="true">
+          <span class="mode-title">เล่นเครื่องเดียว</span>
+          <span class="mode-desc">สลับฝั่ง Ban/Pick บนหน้าจอเดียวกัน</span>
+        </button>
+        <button id="mode-spectator" type="button" class="mode-tab" role="tab" aria-selected="false">
+          <span class="mode-title">โหมดผู้ชม (ออนไลน์)</span>
+          <span class="mode-desc">สร้างห้อง ส่งลิงก์ให้ผู้เล่น 2 ฝั่ง และถ่ายทอดสดหน้าจอ</span>
+        </button>
+      </div>
+      <div id="spectator-room-box" class="spectator-room-box" hidden>
+        <div class="lobby">
+          <button id="create" type="button" class="gold">สร้างห้องออนไลน์ (ผู้ชม)</button>
+          <button id="resume" type="button" hidden>กลับเข้าห้องเดิม</button>
+          <span id="room-code" hidden></span>
+          <button id="leave" type="button" hidden>ปิดห้อง</button>
+        </div>
+        <div id="invites" class="invites" hidden>
+          <div class="invite" data-side="0"><span class="invite-label">ลิงก์ผู้เล่นฝั่งน้ำเงิน</span><span
+              class="invite-state"></span><button type="button" class="copy-link">คัดลอกลิงก์</button><button
+              type="button" class="renew-link"
+              title="ลิงก์เก่าจะใช้ไม่ได้ และผู้เล่นฝั่งนี้จะถูกนำออก">สร้างลิงก์ใหม่</button></div>
+          <div class="invite" data-side="1"><span class="invite-label">ลิงก์ผู้เล่นฝั่งแดง</span><span
+              class="invite-state"></span><button type="button" class="copy-link">คัดลอกลิงก์</button><button
+              type="button" class="renew-link"
+              title="ลิงก์เก่าจะใช้ไม่ได้ และผู้เล่นฝั่งนี้จะถูกนำออก">สร้างลิงก์ใหม่</button></div>
+        </div>
+      </div>
+      <div id="resume-hint" class="resume-hint" hidden>
+        <span>พบห้องออนไลน์เดิมที่เปิดค้างไว้</span>
+        <button id="resume-quick" type="button">กลับเข้าห้องเดิม</button>
+      </div>
+      <div class="preset-box">
+        <div class="preset-head">
+          <span class="lobby-section-title">Preset กติกาห้อง</span>
+          <span id="preset-badge" class="preset-badge"></span>
+        </div>
+        <div class="preset-controls">
+          <select id="preset-select" aria-label="เลือก Preset กติกา"></select>
+          <button id="preset-new-btn" type="button">+ สร้าง Preset</button>
+          <button id="preset-update-btn" type="button" hidden>บันทึกทับ</button>
+          <button id="preset-delete-btn" type="button" hidden>ลบ Preset</button>
+        </div>
+        <div id="preset-create-row" class="preset-create-row" hidden>
+          <input id="preset-name-input" type="text" maxlength="32" placeholder="กรอกชื่อ Preset ใหม่…" autocomplete="off">
+          <button id="preset-save-btn" type="button" class="gold">บันทึก Preset</button>
+          <button id="preset-cancel-btn" type="button">ยกเลิก</button>
+        </div>
+      </div>
+      <form class="setup" id="setup" aria-label="ตั้งค่าห้องและรายชื่อผู้เล่น">
+        <div class="setup-grid">
+          <div class="setup-group">
+            <h3 class="setup-group-title">รายชื่อผู้เล่น</h3>
+            <div class="setup-row two-col">
+              <label class="blue-label" for="blue-name">ชื่อฝั่งน้ำเงิน<input id="blue-name" maxlength="32"
+                  placeholder="ทีมน้ำเงิน" autocomplete="off"></label>
+              <label class="red-label" for="red-name">ชื่อฝั่งแดง<input id="red-name" maxlength="32"
+                  placeholder="ทีมแดง" autocomplete="off"></label>
+            </div>
+          </div>
+          <div class="setup-group">
+            <h3 class="setup-group-title">จำนวนแบนต่อฝั่งในแต่ละรอบ</h3>
+            <div class="setup-row two-col">
+              <div class="number-field">
+                <label for="ban1-count">แบนช่วงแรก (Ban 1)</label>
+                <div class="stepper">
+                  <button type="button" class="step-btn" data-target="ban1-count" data-delta="-1" aria-label="ลดแบนช่วงแรก">−</button>
+                  <input id="ban1-count" type="number" min="0" step="1" value="1">
+                  <button type="button" class="step-btn" data-target="ban1-count" data-delta="1" aria-label="เพิ่มแบนช่วงแรก">+</button>
+                </div>
+              </div>
+              <div class="number-field">
+                <label for="ban2-count">แบนช่วงกลาง (Ban 2)</label>
+                <div class="stepper">
+                  <button type="button" class="step-btn" data-target="ban2-count" data-delta="-1" aria-label="ลดแบนช่วงกลาง">−</button>
+                  <input id="ban2-count" type="number" min="0" step="1" value="1">
+                  <button type="button" class="step-btn" data-target="ban2-count" data-delta="1" aria-label="เพิ่มแบนช่วงกลาง">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="setup-group">
+            <h3 class="setup-group-title">เวลาที่ใช้ต่อครั้ง (วินาที)</h3>
+            <div class="setup-row two-col">
+              <div class="number-field">
+                <label for="ban-seconds">เวลาแบนแต่ละครั้ง (วินาที)</label>
+                <div class="stepper">
+                  <button type="button" class="step-btn" data-target="ban-seconds" data-delta="-5" aria-label="ลดเวลาแบน 5 วินาที">−5</button>
+                  <input id="ban-seconds" type="number" min="1" max="999" step="1" value="60">
+                  <button type="button" class="step-btn" data-target="ban-seconds" data-delta="5" aria-label="เพิ่มเวลาแบน 5 วินาที">+5</button>
+                </div>
+              </div>
+              <div class="number-field">
+                <label for="pick-seconds">เวลา Pick แต่ละครั้ง (วินาที)</label>
+                <div class="stepper">
+                  <button type="button" class="step-btn" data-target="pick-seconds" data-delta="-5" aria-label="ลดเวลา Pick 5 วินาที">−5</button>
+                  <input id="pick-seconds" type="number" min="1" max="999" step="1" value="60">
+                  <button type="button" class="step-btn" data-target="pick-seconds" data-delta="5" aria-label="เพิ่มเวลา Pick 5 วินาที">+5</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="lobby-summary" class="lobby-summary"></div>
+        <div class="lobby-actions">
+          <span id="start-hint" class="start-hint"></span>
+          <button id="start" class="gold lobby-start-btn" type="submit" disabled>เริ่มดราฟ</button>
+        </div>
+      </form>
+    </section>
     <p id="status" role="status"></p>
     <ol id="phase-list" class="phases" aria-label="ขั้นตอนการดราฟ"></ol>
     <div class="bar">
