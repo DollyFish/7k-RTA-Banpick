@@ -75,12 +75,70 @@
       <form class="setup" id="setup" aria-label="ตั้งค่าห้องและรายชื่อผู้เล่น">
         <div class="setup-grid">
           <div class="setup-group">
-            <h3 class="setup-group-title">รายชื่อผู้เล่น</h3>
-            <div class="setup-row two-col">
-              <label class="blue-label" for="blue-name">ชื่อฝั่งน้ำเงิน<input id="blue-name" maxlength="32"
-                  placeholder="ทีมน้ำเงิน" autocomplete="off"></label>
-              <label class="red-label" for="red-name">ชื่อฝั่งแดง<input id="red-name" maxlength="32"
-                  placeholder="ทีมแดง" autocomplete="off"></label>
+            <div class="setup-group-head">
+              <h3 class="setup-group-title">ผู้เล่น จัดฝั่งทีม และคะแนนซีรีส์</h3>
+              <div class="series-head-actions">
+                <button id="swap-sides-btn" type="button" class="mini-btn" title="สลับผู้เล่นระหว่างฝั่งน้ำเงินและแดง">⇄ สลับฝั่ง</button>
+                <button id="series-reset-btn" type="button" class="mini-btn" hidden>รีเซ็ตคะแนน (0-0)</button>
+              </div>
+            </div>
+            <div id="series-lobby-banner" class="series-lobby-banner" hidden></div>
+            <div class="setup-row two-col team-assign-grid">
+              <div class="team-assign-card blue">
+                <div class="team-assign-top">
+                  <span class="team-assign-badge blue">ฝั่งน้ำเงิน</span>
+                  <div class="lobby-score-ctrl" aria-label="ปรับคะแนนฝั่งน้ำเงิน">
+                    <span class="score-cap">คะแนน</span>
+                    <button id="blue-score-minus" type="button" class="score-step-btn" aria-label="ลดคะแนนฝั่งน้ำเงิน">−</button>
+                    <span id="blue-score-val" class="score-val">0</span>
+                    <button id="blue-score-plus" type="button" class="score-step-btn" aria-label="เพิ่มคะแนนฝั่งน้ำเงิน">+</button>
+                  </div>
+                </div>
+                <div class="side-pick-row">
+                  <span class="side-pick-label">เลือกผู้เล่นในห้องอยู่ฝั่งนี้</span>
+                  <div id="blue-slot-picks" class="slot-pick-group" role="group" aria-label="เลือกผู้เล่นฝั่งน้ำเงิน"></div>
+                </div>
+                <label class="blue-label" for="blue-name">ชื่อฝั่งน้ำเงิน<input id="blue-name" maxlength="32"
+                    placeholder="ทีมน้ำเงิน" autocomplete="off"></label>
+              </div>
+              <div class="team-assign-card red">
+                <div class="team-assign-top">
+                  <span class="team-assign-badge red">ฝั่งแดง</span>
+                  <div class="lobby-score-ctrl" aria-label="ปรับคะแนนฝั่งแดง">
+                    <span class="score-cap">คะแนน</span>
+                    <button id="red-score-minus" type="button" class="score-step-btn" aria-label="ลดคะแนนฝั่งแดง">−</button>
+                    <span id="red-score-val" class="score-val">0</span>
+                    <button id="red-score-plus" type="button" class="score-step-btn" aria-label="เพิ่มคะแนนฝั่งแดง">+</button>
+                  </div>
+                </div>
+                <div class="side-pick-row">
+                  <span class="side-pick-label">เลือกผู้เล่นในห้องอยู่ฝั่งนี้</span>
+                  <div id="red-slot-picks" class="slot-pick-group" role="group" aria-label="เลือกผู้เล่นฝั่งแดง"></div>
+                </div>
+                <label class="red-label" for="red-name">ชื่อฝั่งแดง<input id="red-name" maxlength="32"
+                    placeholder="ทีมแดง" autocomplete="off"></label>
+              </div>
+            </div>
+          </div>
+          <div class="setup-group">
+            <div class="setup-group-head">
+              <h3 class="setup-group-title">ระบบ Best of (จำนวนเกมสูงสุด · เลขคี่)</h3>
+              <span id="best-of-target" class="gb-count">ชนะ 1 เกม</span>
+            </div>
+            <div class="best-of-controls">
+              <div class="stepper best-of-stepper">
+                <button type="button" class="step-btn" data-target="best-of" data-delta="-2"
+                  aria-label="ลดจำนวนเกม Best of">−2</button>
+                <input id="best-of" type="number" min="1" max="99" step="2" value="1" aria-label="จำนวนเกม Best of">
+                <button type="button" class="step-btn" data-target="best-of" data-delta="2"
+                  aria-label="เพิ่มจำนวนเกม Best of">+2</button>
+              </div>
+              <div id="best-of-quick" class="gb-chip-group" role="group" aria-label="เลือก Best of ด่วน">
+                <button type="button" class="gb-chip best-of-preset" data-bo="1">BO1</button>
+                <button type="button" class="gb-chip best-of-preset" data-bo="3">BO3</button>
+                <button type="button" class="gb-chip best-of-preset" data-bo="5">BO5</button>
+                <button type="button" class="gb-chip best-of-preset" data-bo="7">BO7</button>
+              </div>
             </div>
           </div>
           <div class="setup-group">
