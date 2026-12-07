@@ -5,7 +5,18 @@ const sideLabels = ["น้ำเงิน", "แดง"];
 const actionLabels = { "แบน": "Ban", "เลือก": "Pick" };
 const DEFAULT_PRESET_ID = "sennon-cup";
 const DEFAULT_PRESET_NAME = "เสนนท์ คัพ";
-const DEFAULT_CONFIG = { ban1: 1, ban2: 1, banSeconds: 60, pickSeconds: 60 };
+const DEFAULT_CONFIG = {
+  ban1: 1,
+  ban2: 1,
+  banSeconds: 60,
+  pickSeconds: 60,
+  matchSeconds: 0,
+  petBan: 0,
+  petBanTiming: "after-ban2",
+  globalBans: [],
+  globalBanClasses: [],
+  globalBanTiers: []
+};
 const presetStoreKey = "7k-rta-presets";
 const revealDuration = 2000;
 let roomConfig = { ...DEFAULT_CONFIG };
@@ -13,20 +24,44 @@ let phases = [];
 let turnEnds = new Set([0]);
 let turns = [];
 let totalBans = 2;
+let totalPetBans = 0;
+let heroTurnsCount = 14;
+let petTurnsCount = 0;
 
+function uniqueStrings(list, filterFn = () => true) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  for (const item of list) {
+    if (typeof item === "string" && item.length <= 80 && filterFn(item)) seen.add(item);
+  }
+  return [...seen].sort();
+}
 function sanitizeConfig(raw) {
   const ban1 = Number.isSafeInteger(raw?.ban1) && raw.ban1 >= 0 && raw.ban1 <= 10000 ? raw.ban1 : DEFAULT_CONFIG.ban1;
   const ban2 = Number.isSafeInteger(raw?.ban2) && raw.ban2 >= 0 && raw.ban2 <= 10000 ? raw.ban2 : DEFAULT_CONFIG.ban2;
   const banSeconds = Number.isSafeInteger(raw?.banSeconds) && raw.banSeconds >= 1 && raw.banSeconds <= 999 ? raw.banSeconds : DEFAULT_CONFIG.banSeconds;
   const pickSeconds = Number.isSafeInteger(raw?.pickSeconds) && raw.pickSeconds >= 1 && raw.pickSeconds <= 999 ? raw.pickSeconds : DEFAULT_CONFIG.pickSeconds;
-  return { ban1, ban2, banSeconds, pickSeconds };
+  const matchSeconds = Number.isSafeInteger(raw?.matchSeconds) && raw.matchSeconds >= 0 && raw.matchSeconds <= 5999 ? raw.matchSeconds : DEFAULT_CONFIG.matchSeconds;
+  const petBan = Number.isSafeInteger(raw?.petBan) && raw.petBan >= 0 && raw.petBan <= 1000 ? raw.petBan : DEFAULT_CONFIG.petBan;
+  const petBanTiming = raw?.petBanTiming === "end" ? "end" : "after-ban2";
+  const globalBans = uniqueStrings(raw?.globalBans);
+  const globalBanClasses = uniqueStrings(raw?.globalBanClasses, t => t !== "all" && Object.hasOwn(heroTypes, t));
+  const globalBanTiers = uniqueStrings(raw?.globalBanTiers, r => rarity.includes(r));
+  return { ban1, ban2, banSeconds, pickSeconds, matchSeconds, petBan, petBanTiming, globalBans, globalBanClasses, globalBanTiers };
 }
 function isValidConfigPayload(raw) {
   return raw && typeof raw === "object" &&
     Number.isSafeInteger(raw.ban1) && raw.ban1 >= 0 && raw.ban1 <= 10000 &&
     Number.isSafeInteger(raw.ban2) && raw.ban2 >= 0 && raw.ban2 <= 10000 &&
     Number.isSafeInteger(raw.banSeconds) && raw.banSeconds >= 1 && raw.banSeconds <= 999 &&
-    Number.isSafeInteger(raw.pickSeconds) && raw.pickSeconds >= 1 && raw.pickSeconds <= 999;
+    Number.isSafeInteger(raw.pickSeconds) && raw.pickSeconds >= 1 && raw.pickSeconds <= 999 &&
+    (raw.matchSeconds === undefined || (Number.isSafeInteger(raw.matchSeconds) && raw.matchSeconds >= 0 && raw.matchSeconds <= 5999)) &&
+    Number.isSafeInteger(raw.petBan) && raw.petBan >= 0 && raw.petBan <= 1000 &&
+    (raw.petBanTiming === "after-ban2" || raw.petBanTiming === "end") &&
+    Array.isArray(raw.globalBans) && raw.globalBans.length <= 5000 &&
+    raw.globalBans.every(id => typeof id === "string" && id.length <= 80) &&
+    Array.isArray(raw.globalBanClasses) && raw.globalBanClasses.every(t => typeof t === "string" && t !== "all" && Object.hasOwn(heroTypes, t)) &&
+    Array.isArray(raw.globalBanTiers) && raw.globalBanTiers.every(r => typeof r === "string" && rarity.includes(r));
 }
 function banGroups(count) {
   return Array.from({ length: count }, () => [[0, 1], [1, 1]]).flat();
@@ -34,20 +69,26 @@ function banGroups(count) {
 function computeDraftPlan(raw) {
   const cfg = sanitizeConfig(raw);
   const list = [];
-  if (cfg.ban1 > 0) list.push(["Ban 1", "แบน", banGroups(cfg.ban1)]);
+  if (cfg.ban1 > 0) list.push(["Ban 1", "แบน", banGroups(cfg.ban1), "hero"]);
   list.push(
-    ["Pick 1", "เลือก", [[0, 1]]],
-    ["Pick 2", "เลือก", [[1, 2], [0, 2]]],
-    ["Pick 3", "เลือก", [[1, 1]]]
+    ["Pick 1", "เลือก", [[0, 1]], "hero"],
+    ["Pick 2", "เลือก", [[1, 2], [0, 2]], "hero"],
+    ["Pick 3", "เลือก", [[1, 1]], "hero"]
   );
-  if (cfg.ban2 > 0) list.push(["Ban 2", "แบน", banGroups(cfg.ban2)]);
+  if (cfg.ban2 > 0) list.push(["Ban 2", "แบน", banGroups(cfg.ban2), "hero"]);
+  if (cfg.petBan > 0 && cfg.petBanTiming === "after-ban2") {
+    list.push(["Ban สัตว์เลี้ยง", "แบน", banGroups(cfg.petBan), "pet"]);
+  }
   list.push(
-    ["Pick 4", "เลือก", [[1, 1]]],
-    ["Pick 5", "เลือก", [[0, 2]]],
-    ["Pick 6", "เลือก", [[1, 1]]]
+    ["Pick 4", "เลือก", [[1, 1]], "hero"],
+    ["Pick 5", "เลือก", [[0, 2]], "hero"],
+    ["Pick 6", "เลือก", [[1, 1]], "hero"]
   );
-  const nextTurns = list.flatMap(([, action, groups], phase) => groups.flatMap(([side, count]) =>
-    Array.from({ length: count }, () => ({ side, action, phase, count }))
+  if (cfg.petBan > 0 && cfg.petBanTiming === "end") {
+    list.push(["Ban สัตว์เลี้ยง", "แบน", banGroups(cfg.petBan), "pet"]);
+  }
+  const nextTurns = list.flatMap(([, action, groups, entity], phase) => groups.flatMap(([side, count]) =>
+    Array.from({ length: count }, () => ({ side, action, phase, count, entity }))
   ));
   const ends = new Set([0]);
   let offset = 0;
@@ -55,7 +96,18 @@ function computeDraftPlan(raw) {
     offset += nextTurns[offset].count;
     ends.add(offset);
   }
-  return { config: cfg, phases: list, turns: nextTurns, turnEnds: ends, totalBans: cfg.ban1 + cfg.ban2 };
+  const heroTurns = nextTurns.filter(t => t.entity === "hero").length;
+  const petTurns = nextTurns.length - heroTurns;
+  return {
+    config: cfg,
+    phases: list,
+    turns: nextTurns,
+    turnEnds: ends,
+    totalBans: cfg.ban1 + cfg.ban2,
+    totalPetBans: cfg.petBan,
+    heroTurnsCount: heroTurns,
+    petTurnsCount: petTurns
+  };
 }
 function applyConfig(raw) {
   const plan = computeDraftPlan(raw);
@@ -64,8 +116,10 @@ function applyConfig(raw) {
   turns = plan.turns;
   turnEnds = plan.turnEnds;
   totalBans = plan.totalBans;
+  totalPetBans = plan.totalPetBans;
+  heroTurnsCount = plan.heroTurnsCount;
+  petTurnsCount = plan.petTurnsCount;
 }
-applyConfig(DEFAULT_CONFIG);
 const heroTypes = {
   all: ["ทั้งหมด", "", ""],
   attack: ["โจมตี", "⚔", "Attack"],
@@ -105,13 +159,14 @@ const atlasFallbackTypes = new Map(Object.entries({
   ]
 }).flatMap(([type, names]) => names.map(name => [name, type])));
 const rarity = ["L++", "L+", "L", "R"];
+applyConfig(DEFAULT_CONFIG);
 const roomPrefix = "7k-rta-";
 const codePattern = /^[A-F0-9]{16}$/;
 const HOST = 2;              // seat: -1 เล่นเครื่องเดียว · 0 น้ำเงิน · 1 แดง · 2 ผู้ชม/เจ้าของห้อง
 const joinPattern = /^#join=([A-F0-9]{16})\.([01])\.([a-z0-9]{16,40})$/;
 const hostStoreKey = "7k-rta-host-room";
 const peerOptions = { host: "0.peerjs.com", port: 443, secure: true };
-let roster = new Map(), moves = [], selected = [], remoteSelected = [[], []];
+let roster = new Map(), petRoster = new Map(), moves = [], selected = [], remoteSelected = [[], []];
 let playerNames = ["", ""], started = false, revision = 0, seat = -1;
 let peer = null, link = null, networkReady = false, pending = false, clock;
 // ผู้ชม (host)
@@ -130,6 +185,7 @@ function randomToken() {
 }
 function isPlayer() { return seat === 0 || seat === 1; }
 let lobbyMode = "local";
+let globalBanPickerOpen = false;
 let selectedPresetId = DEFAULT_PRESET_ID;
 let customPresets = (() => {
   try {
@@ -145,10 +201,30 @@ function saveCustomPresets() {
 function allPresets() {
   return [{ id: DEFAULT_PRESET_ID, name: DEFAULT_PRESET_NAME, builtin: true, config: { ...DEFAULT_CONFIG } }, ...customPresets];
 }
-function configsEqual(a, b) {
-  return a.ban1 === b.ban1 && a.ban2 === b.ban2 && a.banSeconds === b.banSeconds && a.pickSeconds === b.pickSeconds;
+function arraysEqual(a, b) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }
-let deadline = null, pausedTime = 0, completionShown = false, heroType = "all";
+function configsEqual(a, b) {
+  return a.ban1 === b.ban1 && a.ban2 === b.ban2 && a.banSeconds === b.banSeconds && a.pickSeconds === b.pickSeconds &&
+    a.matchSeconds === b.matchSeconds && a.petBan === b.petBan && a.petBanTiming === b.petBanTiming &&
+    arraysEqual(a.globalBans, b.globalBans) && arraysEqual(a.globalBanClasses, b.globalBanClasses) &&
+    arraysEqual(a.globalBanTiers, b.globalBanTiers);
+}
+function isGlobalBanned(heroOrId, cfg = roomConfig) {
+  const hero = typeof heroOrId === "string" ? roster.get(heroOrId) : heroOrId;
+  if (!hero) return false;
+  return cfg.globalBans.includes(hero.id) ||
+    cfg.globalBanClasses.includes(hero.type) ||
+    cfg.globalBanTiers.includes(hero.tier);
+}
+function availableHeroCount(cfg = roomConfig) {
+  let count = 0;
+  for (const hero of roster.values()) {
+    if (!isGlobalBanned(hero, cfg)) count++;
+  }
+  return count;
+}
+let deadline = null, pausedTime = 0, matchDeadline = null, matchPausedTime = 0, completionShown = false, heroType = "all";
 let reveal = null;
 let lastStatus = "กำลังโหลดฮีโร่จาก 7K Atlas";
 let atlasFrame, atlasTimer = null;
@@ -168,7 +244,8 @@ function turnSide(turn) {
   return sideLabels[turn.side] + (name ? " · " + name : "");
 }
 function describeTurn(turn) {
-  return turnSide(turn) + " · " + actionLabels[turn.action] + " " + turn.count + " ตัว";
+  const what = turn.entity === "pet" ? "แบนสัตว์เลี้ยง" : actionLabels[turn.action];
+  return turnSide(turn) + " · " + what + " " + turn.count + " ตัว";
 }
 function durationForTurn(turn) {
   if (!turn) return 0;
@@ -187,24 +264,76 @@ function setCountdown(duration) {
   const start = Math.max(performance.now(), reveal?.endsAt ?? 0);
   deadline = started && current() && (seat === -1 || networkReady) ? start + pausedTime : null;
 }
+function matchTimeLeft() {
+  const now = Math.max(performance.now(), reveal?.endsAt ?? 0);
+  return matchDeadline === null ? matchPausedTime : Math.max(0, matchDeadline - now);
+}
+function setMatchCountdown(duration) {
+  matchPausedTime = started && !current() && roomConfig.matchSeconds > 0 ? duration : 0;
+  const start = Math.max(performance.now(), reveal?.endsAt ?? 0);
+  matchDeadline = started && !current() && roomConfig.matchSeconds > 0 && (seat === -1 || networkReady) ?
+    start + matchPausedTime : null;
+}
+function renderMatchCountdown() {
+  const timer = $("match-timer");
+  if (!timer) return;
+  const active = started && !current() && roomConfig.matchSeconds > 0;
+  timer.hidden = !active;
+  if (!active) return;
+  const seconds = Math.ceil(matchTimeLeft() / 1000);
+  const text = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+  if (timer.textContent !== text) timer.textContent = text;
+  timer.classList.toggle("urgent", seconds > 0 && seconds <= 10);
+  timer.classList.toggle("done", seconds === 0);
+}
 function mayAct() {
   const turn = current();
   return Boolean(started && turn && !reveal && deadline !== null && timeLeft() > 0 && !pending &&
     (seat === -1 || (isPlayer() && networkReady && link?.open && turn.side === seat)));
 }
-function validSelection(ids, turn, complete) {
-  return turn && Array.isArray(ids) && ids.length <= turn.count &&
-    (!complete || ids.length === turn.count) && new Set(ids).size === ids.length &&
-    ids.every(id => roster.has(id) && !moves.includes(id));
+function usedMovesByEntity(entity, count = moves.length) {
+  return moves.slice(0, count).filter((_, i) => turns[i]?.entity === entity);
 }
-function validHistory(history, allowedEnds = turnEnds) {
-  return Array.isArray(history) && allowedEnds.has(history.length) &&
-    new Set(history).size === history.length && history.every(id => roster.has(id));
+function usedIndexForEntity(entity, id, count = moves.length) {
+  for (let i = 0; i < count; i++) {
+    if (turns[i]?.entity === entity && moves[i] === id) return i;
+  }
+  return -1;
+}
+function validSelection(ids, turn, complete) {
+  if (!turn || !Array.isArray(ids) || ids.length > turn.count) return false;
+  if (complete && ids.length !== turn.count) return false;
+  if (new Set(ids).size !== ids.length) return false;
+  const srcRoster = turn.entity === "pet" ? petRoster : roster;
+  const used = usedMovesByEntity(turn.entity);
+  return ids.every(id => typeof id === "string" && srcRoster.has(id) && !used.includes(id) &&
+    (turn.entity !== "hero" || !isGlobalBanned(id)));
+}
+function validHistory(history, targetTurns = turns, targetEnds = turnEnds, cfg = roomConfig) {
+  if (!Array.isArray(history) || !targetEnds.has(history.length) || history.length > targetTurns.length) return false;
+  const seenHero = new Set(), seenPet = new Set();
+  for (let i = 0; i < history.length; i++) {
+    const id = history[i];
+    const turn = targetTurns[i];
+    if (typeof id !== "string") return false;
+    if (turn.entity === "pet") {
+      if (!petRoster.has(id) || seenPet.has(id)) return false;
+      seenPet.add(id);
+    } else {
+      if (!roster.has(id) || seenHero.has(id) || isGlobalBanned(id, cfg)) return false;
+      seenHero.add(id);
+    }
+  }
+  return true;
+}
+function teamItems(side, action, entity, count = moves.length) {
+  const srcRoster = entity === "pet" ? petRoster : roster;
+  return moves.slice(0, count).flatMap((id, i) =>
+    turns[i]?.side === side && turns[i]?.action === action && turns[i]?.entity === entity ? [srcRoster.get(id)] : []
+  );
 }
 function teamHeroes(side, action, count = moves.length) {
-  return moves.slice(0, count).flatMap((id, i) =>
-    turns[i].side === side && turns[i].action === action ? [roster.get(id)] : []
-  );
+  return teamItems(side, action, "hero", count);
 }
 function imageOf(hero, css) {
   const image = node("img", css);
@@ -235,23 +364,51 @@ function panel(side) {
   }
   header.append(node("h2", "", playerName(side)), note);
   team.replaceChildren(header);
-  const groups = [["เลือก", 5]];
-  if (totalBans > 0) groups.push(["แบน", totalBans]);
-  for (const [action, total] of groups) {
-    const heroes = teamHeroes(side, action, presentedMoves());
-    team.append(node("p", "count", action + "  " + heroes.length + " / " + total));
-    const list = node("ol", "slots");
-    for (let i = 0; i < total; i++) {
-      const hero = heroes[i];
-      const slot = node("li", hero ? "filled" : "");
+
+  const countMoves = presentedMoves();
+  const pickedHeroes = teamItems(side, "เลือก", "hero", countMoves);
+  team.append(node("p", "count pick-count", "เลือก  " + pickedHeroes.length + " / 5"));
+  const pickList = node("ol", "slots pick-slots");
+  for (let i = 0; i < 5; i++) {
+    const hero = pickedHeroes[i];
+    const slot = node("li", hero ? "filled" : "");
+    if (hero) {
+      slot.append(portraitOf(hero), node("span", "slot-name", hero.name));
+    } else slot.append(node("span", "empty", String(i + 1)));
+    slot.title = hero?.name || "เลือก " + (i + 1);
+    pickList.append(slot);
+  }
+  team.append(pickList);
+
+  const totalAllBans = totalBans + totalPetBans;
+  if (totalAllBans > 0) {
+    const bannedHeroes = teamItems(side, "แบน", "hero", countMoves);
+    const bannedPets = teamItems(side, "แบน", "pet", countMoves);
+    const banCountText = "แบน  " + (bannedHeroes.length + bannedPets.length) + " / " + totalAllBans +
+      (totalPetBans > 0 ? " (สัตว์เลี้ยง " + bannedPets.length + "/" + totalPetBans + ")" : "");
+    team.append(node("p", "count ban-count", banCountText));
+    const banList = node("ol", "slots ban-slots");
+    for (let i = 0; i < totalBans; i++) {
+      const hero = bannedHeroes[i];
+      const slot = node("li", hero ? "filled banned" : "");
       if (hero) {
-        slot.classList.toggle("banned", action === "แบน");
         slot.append(portraitOf(hero), node("span", "slot-name", hero.name));
-      } else slot.append(node("span", "empty", action === "แบน" ? "⊘" : String(i + 1)));
-      slot.title = hero?.name || action + " " + (i + 1);
-      list.append(slot);
+      } else slot.append(node("span", "empty", "⊘"));
+      slot.title = hero?.name || "แบน " + (i + 1);
+      banList.append(slot);
     }
-    team.append(list);
+    for (let i = 0; i < totalPetBans; i++) {
+      const pet = bannedPets[i];
+      const slot = node("li", "pet-ban-slot" + (pet ? " filled banned" : ""));
+      if (pet) {
+        slot.append(portraitOf(pet), node("span", "slot-name", pet.name), node("span", "pet-tag", "🐾"));
+      } else {
+        slot.append(node("span", "empty", "🐾"));
+      }
+      slot.title = pet ? "แบนสัตว์เลี้ยง: " + pet.name : "แบนสัตว์เลี้ยง " + (i + 1);
+      banList.append(slot);
+    }
+    team.append(banList);
   }
 }
 function renderSpectatorLive() {
@@ -280,7 +437,9 @@ function renderSpectatorLive() {
   const side = turn.side;
   const action = turn.action;
   const count = turn.count;
-  const activeHeroes = Array.isArray(remoteSelected[side]) ? remoteSelected[side] : [];
+  const isPetTurn = turn.entity === "pet";
+  const srcRoster = isPetTurn ? petRoster : roster;
+  const activeIds = Array.isArray(remoteSelected[side]) ? remoteSelected[side] : [];
 
   const head = node("div", "spectator-live-head");
   head.dataset.side = String(side);
@@ -288,11 +447,12 @@ function renderSpectatorLive() {
   pill.dataset.action = actionLabels[action].toLowerCase();
   pill.dataset.side = String(side);
   const liveDot = node("span", "spectator-live-dot");
-  pill.append(liveDot, node("span", "", playerName(side) + " · กำลัง" + action + " " + count + " ตัว"));
+  const actionText = isPetTurn ? "แบนสัตว์เลี้ยง " : action;
+  pill.append(liveDot, node("span", "", playerName(side) + " · กำลัง" + actionText + " " + count + " ตัว"));
 
   const hintText = !networkReady ? "ผู้เล่นหลุดจากการเชื่อมต่อ · หยุดเวลาไว้" :
-    activeHeroes.length === count ? "เลือกครบแล้ว · รอผู้เล่นกดยืนยัน" :
-      "กำลังทำการเลือกแบบ Real-time (" + activeHeroes.length + "/" + count + ")";
+    activeIds.length === count ? "เลือกครบแล้ว · รอผู้เล่นกดยืนยัน" :
+      "กำลังทำการเลือกแบบ Real-time (" + activeIds.length + "/" + count + ")";
   const hint = node("div", "spectator-turn-hint", hintText);
   head.append(pill, hint);
 
@@ -301,37 +461,40 @@ function renderSpectatorLive() {
   else if (count >= 3) cardsBox.classList.add("multi");
 
   for (let i = 0; i < count; i++) {
-    const heroId = activeHeroes[i];
-    const hero = heroId ? roster.get(heroId) : null;
+    const itemId = activeIds[i];
+    const item = itemId ? srcRoster.get(itemId) : null;
 
-    if (hero) {
+    if (item) {
       const card = node("div", "spectator-card hero-active");
       card.dataset.side = String(side);
       card.dataset.action = actionLabels[action].toLowerCase();
-      card.dataset.tier = hero.tier;
+      card.dataset.tier = item.tier;
 
-      const cardBadge = node("div", "spectator-card-badge", actionLabels[action].toUpperCase());
+      const cardBadge = node("div", "spectator-card-badge", isPetTurn ? "PET BAN" : actionLabels[action].toUpperCase());
 
       const portraitWrap = node("div", "spectator-portrait-wrap");
       if (action === "แบน") portraitWrap.classList.add("banned");
-      const img = imageOf(hero, "spectator-hero-img");
+      const img = imageOf(item, "spectator-hero-img");
       img.loading = "eager";
       portraitWrap.append(img);
 
       const info = node("div", "spectator-hero-info");
-      const name = node("div", "spectator-hero-name", hero.name);
-      const enName = node("div", "spectator-hero-en", hero.en);
+      const name = node("div", "spectator-hero-name", item.name);
+      const enName = node("div", "spectator-hero-en", item.en);
 
       const meta = node("div", "spectator-hero-meta");
-      const tierBadge = node("span", "spectator-tier-badge", hero.tier);
-      tierBadge.dataset.tier = hero.tier;
+      const tierBadge = node("span", "spectator-tier-badge", item.tier);
+      tierBadge.dataset.tier = item.tier;
       meta.append(tierBadge);
 
-      const [typeLabel, typeSymbol] = heroTypes[hero.type] || ["", ""];
-      if (hero.type && hero.type !== "all") {
+      if (!isPetTurn && item.type && item.type !== "all") {
+        const [typeLabel, typeSymbol] = heroTypes[item.type] || ["", ""];
         const typeBadge = node("span", "spectator-type-badge", (typeSymbol ? typeSymbol + " " : "") + typeLabel);
-        typeBadge.dataset.type = hero.type;
+        typeBadge.dataset.type = item.type;
         meta.append(typeBadge);
+      } else if (isPetTurn) {
+        const petBadge = node("span", "spectator-type-badge", "🐾 สัตว์เลี้ยง");
+        meta.append(petBadge);
       }
 
       info.append(name, enName, meta);
@@ -343,9 +506,9 @@ function renderSpectatorLive() {
 
       const box = node("div", "spectator-waiting-box");
       const slotNum = node("div", "spectator-slot-num", "ช่องที่ " + (i + 1));
-      const icon = node("div", "spectator-waiting-pulse", "?");
-      const text = node("div", "spectator-waiting-text", "กำลัง" + action + "...");
-      const sub = node("div", "spectator-waiting-sub", "รอ " + playerName(side) + " เลือกฮีโร่");
+      const icon = node("div", "spectator-waiting-pulse", isPetTurn ? "🐾" : "?");
+      const text = node("div", "spectator-waiting-text", isPetTurn ? "กำลังแบนสัตว์เลี้ยง..." : "กำลัง" + action + "...");
+      const sub = node("div", "spectator-waiting-sub", "รอ " + playerName(side) + (isPetTurn ? " เลือกสัตว์เลี้ยง" : " เลือกฮีโร่"));
 
       box.append(slotNum, icon, text, sub);
       card.append(box);
@@ -358,47 +521,75 @@ function renderSpectatorLive() {
   if (!networkReady) {
     note.className = "spectator-live-note warn";
     note.textContent = "⚠ ผู้เล่นยังไม่พร้อมหรือหลุดการเชื่อมต่อ";
-  } else if (activeHeroes.length === count) {
+  } else if (activeIds.length === count) {
     note.className = "spectator-live-note ready";
-    note.textContent = "✓ เลือกแล้ว " + activeHeroes.map(id => roster.get(id)?.name || id).join(" + ") + " · รอกดยืนยัน";
+    note.textContent = "✓ เลือกแล้ว " + activeIds.map(id => srcRoster.get(id)?.name || id).join(" + ") + " · รอกดยืนยัน";
   } else {
     note.className = "spectator-live-note live";
-    note.textContent = "⚡ ถ่ายทอดการเลือกฮีโร่แบบ Real-time";
+    note.textContent = isPetTurn ? "⚡ ถ่ายทอดการแบนสัตว์เลี้ยงแบบ Real-time" : "⚡ ถ่ายทอดการเลือกฮีโร่แบบ Real-time";
   }
   foot.append(note);
 
   container.replaceChildren(head, cardsBox, foot);
 }
 function updatePool() {
-  if (seat === HOST && started) {
+  const isSpectatorDraft = seat === HOST && started;
+  if (isSpectatorDraft) {
     renderSpectatorLive();
     renderBarBans();
   }
   const query = $("search").value.trim().toLowerCase();
   const tier = $("tier").value;
   const hideUsed = $("hide").checked;
-  const pool = $("pool");
-  let visible = 0;
   const canAct = mayAct();
   const revealedCount = presentedMoves();
-  for (const button of pool.querySelectorAll("button[data-id]")) {
-    const hero = roster.get(button.dataset.id);
-    const index = moves.indexOf(hero.id);
-    const i = index < revealedCount ? index : -1;
-    button.hidden = (hideUsed && i >= 0) || (tier !== "all" && hero.tier !== tier) ||
-      (heroType !== "all" && hero.type !== heroType) ||
-      ![hero.name, hero.en].some(name => name.toLowerCase().includes(query));
-    if (!button.hidden) visible++;
-    button.disabled = i >= 0 || !canAct;
-    button.classList.toggle("used", i >= 0);
-    button.classList.toggle("banned", i >= 0 && turns[i].action === "แบน");
-    button.setAttribute("aria-pressed", String(selected.includes(hero.id)));
-    const peekSide = turns[revealedCount]?.side;
-    button.classList.toggle("peek", seat === HOST && i < 0 && peekSide !== undefined && remoteSelected[peekSide].includes(hero.id));
-    button.lastElementChild.textContent = i < 0 ? "" : turns[i].action;
+  const activeTurn = turns[revealedCount];
+  const isPetTurn = !isSpectatorDraft && activeTurn?.entity === "pet";
+  const peekSide = activeTurn?.side;
+
+  const rosterLabel = $("roster-label");
+  if (rosterLabel) rosterLabel.textContent = isPetTurn ? "คลังสัตว์เลี้ยง" : "คลังฮีโร่";
+  $("hero-types").hidden = isSpectatorDraft || isPetTurn;
+  $("pool").hidden = isSpectatorDraft || isPetTurn;
+  $("pet-pool").hidden = isSpectatorDraft || !isPetTurn;
+
+  let visible = 0;
+  if (isPetTurn) {
+    for (const button of $("pet-pool").querySelectorAll("button[data-id]")) {
+      const pet = petRoster.get(button.dataset.id);
+      const i = usedIndexForEntity("pet", pet.id, revealedCount);
+      button.hidden = (hideUsed && i >= 0) || (tier !== "all" && pet.tier !== tier) ||
+        ![pet.name, pet.en].some(name => name.toLowerCase().includes(query));
+      if (!button.hidden) visible++;
+      button.disabled = i >= 0 || !canAct;
+      button.classList.toggle("used", i >= 0);
+      button.classList.toggle("banned", i >= 0);
+      button.setAttribute("aria-pressed", String(selected.includes(pet.id)));
+      button.classList.toggle("peek", seat === HOST && i < 0 && peekSide !== undefined && remoteSelected[peekSide].includes(pet.id));
+      button.lastElementChild.textContent = i < 0 ? "" : "แบน";
+    }
+    $("hero-count").textContent = petRoster.size ? visible + " ตัว" : "";
+    $("empty").hidden = !petRoster.size || visible > 0;
+  } else {
+    for (const button of $("pool").querySelectorAll("button[data-id]")) {
+      const hero = roster.get(button.dataset.id);
+      const i = usedIndexForEntity("hero", hero.id, revealedCount);
+      const gBan = isGlobalBanned(hero);
+      button.hidden = (hideUsed && (i >= 0 || gBan)) || (tier !== "all" && hero.tier !== tier) ||
+        (heroType !== "all" && hero.type !== heroType) ||
+        ![hero.name, hero.en].some(name => name.toLowerCase().includes(query));
+      if (!button.hidden) visible++;
+      button.disabled = i >= 0 || gBan || !canAct;
+      button.classList.toggle("used", i >= 0 || gBan);
+      button.classList.toggle("banned", (i >= 0 && turns[i].action === "แบน") || gBan);
+      button.classList.toggle("global-banned", gBan);
+      button.setAttribute("aria-pressed", String(selected.includes(hero.id)));
+      button.classList.toggle("peek", seat === HOST && i < 0 && !gBan && peekSide !== undefined && remoteSelected[peekSide].includes(hero.id));
+      button.lastElementChild.textContent = i >= 0 ? turns[i].action : gBan ? "Global" : "";
+    }
+    $("hero-count").textContent = roster.size ? visible + " ตัว" : "";
+    $("empty").hidden = !roster.size || visible > 0;
   }
-  $("hero-count").textContent = roster.size ? visible + " ตัว" : "";
-  $("empty").hidden = !roster.size || visible > 0;
 }
 function renderCountdown() {
   const timer = $("timer");
@@ -427,23 +618,35 @@ function renderBarBans() {
   }
 
   const moveCount = presentedMoves();
+  const totalSlots = totalBans + totalPetBans;
   for (const side of [0, 1]) {
     const container = side === 0 ? blueBarBans : redBarBans;
-    container.style.setProperty("--ban-count", String(Math.max(1, totalBans)));
-    container.dataset.empty = totalBans === 0 ? "1" : "0";
-    const heroes = teamHeroes(side, "แบน", moveCount);
+    container.style.setProperty("--ban-count", String(Math.max(1, totalSlots)));
+    container.dataset.empty = totalSlots === 0 ? "1" : "0";
+    const heroes = teamItems(side, "แบน", "hero", moveCount);
+    const pets = teamItems(side, "แบน", "pet", moveCount);
     const slots = [];
     for (let i = 0; i < totalBans; i++) {
       const hero = heroes[i];
-      const slot = node("div", "bar-ban-slot" + (hero ? " filled" : ""));
+      const slot = node("div", "bar-ban-slot" + (hero ? " filled banned" : ""));
       if (hero) {
-        slot.classList.add("banned");
-        const portrait = portraitOf(hero, "eager");
-        slot.append(portrait);
+        slot.append(portraitOf(hero, "eager"));
         slot.title = hero.name;
       } else {
         slot.append(node("span", "empty", "⊘"));
         slot.title = "แบน " + (i + 1);
+      }
+      slots.push(slot);
+    }
+    for (let i = 0; i < totalPetBans; i++) {
+      const pet = pets[i];
+      const slot = node("div", "bar-ban-slot pet-ban-slot" + (pet ? " filled banned" : ""));
+      if (pet) {
+        slot.append(portraitOf(pet, "eager"), node("span", "bar-pet-badge", "🐾"));
+        slot.title = "แบนสัตว์เลี้ยง: " + pet.name;
+      } else {
+        slot.append(node("span", "empty", "🐾"));
+        slot.title = "แบนสัตว์เลี้ยง " + (i + 1);
       }
       slots.push(slot);
     }
@@ -454,10 +657,14 @@ function renderSelection() {
   const turn = turns[presentedMoves()];
   const button = $("confirm");
   const canAct = mayAct();
+  const srcRoster = turn?.entity === "pet" ? petRoster : roster;
+  const itemWord = turn?.entity === "pet" ? "สัตว์เลี้ยง" : "ฮีโร่";
   $("selection").textContent = selected.length && turn ?
-    selected.map(id => roster.get(id).name).join(" · ") + " (" + selected.length + "/" + turn.count + ")" :
-    canAct ? "เลือกฮีโร่ " + turn.count + " ตัว แล้วกดยืนยัน" : "";
-  button.textContent = turn ? "ยืนยัน " + actionLabels[turn.action] + " " + turn.count + " ตัว" : "จบการดราฟ";
+    selected.map(id => srcRoster.get(id)?.name || id).join(" · ") + " (" + selected.length + "/" + turn.count + ")" :
+    canAct ? "เลือก" + itemWord + " " + turn.count + " ตัว แล้วกดยืนยัน" : "";
+  button.textContent = turn ?
+    "ยืนยัน " + (turn.entity === "pet" ? "Ban สัตว์เลี้ยง" : actionLabels[turn.action]) + " " + turn.count + " ตัว" :
+    "จบการดราฟ";
   button.dataset.action = turn ? actionLabels[turn.action].toLowerCase() : "";
   button.dataset.side = String(turn?.side ?? "");
   button.disabled = !canAct || selected.length !== turn?.count;
@@ -478,12 +685,13 @@ function showReveal(duration) {
   const panelEl = popup.querySelector(".reveal-panel");
   const revealed = moves.slice(from);
   if (panelEl) panelEl.classList.toggle("multi", revealed.length > 2);
-  $("reveal-title").textContent = turnSide(turn) + " · " + actionLabels[turn.action];
+  const srcRoster = turn.entity === "pet" ? petRoster : roster;
+  $("reveal-title").textContent = turnSide(turn) + " · " + (turn.entity === "pet" ? "Ban สัตว์เลี้ยง" : actionLabels[turn.action]);
   $("reveal-heroes").replaceChildren(...revealed.map(id => {
-    const hero = roster.get(id);
+    const item = srcRoster.get(id);
     const card = node("li", "reveal-card");
     card.classList.toggle("banned", turn.action === "แบน");
-    card.append(portraitOf(hero, "eager"), node("span", "hero-name", hero.name));
+    card.append(portraitOf(item, "eager"), node("span", "hero-name", item.name));
     return card;
   }));
   reveal = {
@@ -511,6 +719,7 @@ function showMatch() {
     }
     team.replaceChildren(node("h3", "", playerName(side)), list);
   }
+  renderMatchCountdown();
   view.showModal();
 }
 function renderPhases(moveCount) {
@@ -518,7 +727,7 @@ function renderPhases(moveCount) {
   let offset = 0;
   const list = $("phase-list");
   list.style.setProperty("--phase-cols", String(Math.max(1, phases.length)));
-  list.replaceChildren(...phases.map(([name, action, groups]) => {
+  list.replaceChildren(...phases.map(([name, action, groups, entity]) => {
     const end = offset + groups.reduce((total, [, count]) => total + count, 0);
     const item = node("li", active >= end ? "done" : active >= offset ? "now" : "");
     item.append(node("span", "phase-name", name));
@@ -528,13 +737,117 @@ function renderPhases(moveCount) {
       row.classList.toggle("now-turn", offset === active);
       row.classList.toggle("done-turn", offset < active);
       if (offset === active) row.setAttribute("aria-current", "step");
-      row.setAttribute("aria-label", describeTurn({ side, action, count }));
+      row.setAttribute("aria-label", describeTurn({ side, action, count, entity }));
       row.append(node("span", "", sideLabels[side]), node("span", "", "×" + count));
       item.append(row);
       offset += count;
     }
     return item;
   }));
+}
+function renderGlobalBanControls() {
+  const classWrap = $("global-ban-classes");
+  classWrap.replaceChildren(...Object.entries(heroTypes)
+    .filter(([type]) => type !== "all")
+    .map(([type, [label, symbol]]) => {
+      const on = roomConfig.globalBanClasses.includes(type);
+      const btn = node("button", "gb-chip" + (on ? " active" : ""));
+      btn.type = "button";
+      btn.dataset.type = type;
+      btn.setAttribute("aria-pressed", String(on));
+      if (symbol) btn.append(node("span", "type-symbol", symbol), " ");
+      btn.append(node("span", "", label));
+      btn.onclick = () => {
+        if (isPlayer() || started) return;
+        const nextClasses = on ?
+          roomConfig.globalBanClasses.filter(t => t !== type) :
+          [...roomConfig.globalBanClasses, type];
+        applyConfig({ ...roomConfig, globalBanClasses: nextClasses });
+        if (seat === HOST) revision++;
+        sendState();
+        render();
+      };
+      return btn;
+    }));
+
+  const tierWrap = $("global-ban-tiers");
+  tierWrap.replaceChildren(...rarity.map(tier => {
+    const on = roomConfig.globalBanTiers.includes(tier);
+    const btn = node("button", "gb-chip tier-chip" + (on ? " active" : ""));
+    btn.type = "button";
+    btn.dataset.tier = tier;
+    btn.setAttribute("aria-pressed", String(on));
+    btn.textContent = tier;
+    btn.onclick = () => {
+      if (isPlayer() || started) return;
+      const nextTiers = on ?
+        roomConfig.globalBanTiers.filter(r => r !== tier) :
+        [...roomConfig.globalBanTiers, tier];
+      applyConfig({ ...roomConfig, globalBanTiers: nextTiers });
+      if (seat === HOST) revision++;
+      sendState();
+      render();
+    };
+    return btn;
+  }));
+
+  const bannedTotal = roster.size - availableHeroCount();
+  $("global-ban-count").textContent = "แบนแล้ว " + bannedTotal + " ตัว";
+  const hasAnyRule = roomConfig.globalBans.length > 0 || roomConfig.globalBanClasses.length > 0 || roomConfig.globalBanTiers.length > 0;
+  $("global-ban-clear").hidden = !hasAnyRule;
+
+  const chipsWrap = $("global-ban-chips");
+  chipsWrap.hidden = roomConfig.globalBans.length === 0;
+  chipsWrap.replaceChildren(...roomConfig.globalBans.map(id => {
+    const hero = roster.get(id);
+    const chip = node("button", "gb-selected-chip");
+    chip.type = "button";
+    chip.title = "คลิกเพื่อนำออกจาก Global Ban";
+    chip.append(node("span", "", hero ? hero.name : id), node("span", "gb-x", "×"));
+    chip.onclick = () => {
+      if (isPlayer() || started) return;
+      applyConfig({ ...roomConfig, globalBans: roomConfig.globalBans.filter(x => x !== id) });
+      if (seat === HOST) revision++;
+      sendState();
+      render();
+    };
+    return chip;
+  }));
+
+  const query = $("global-ban-search").value.trim().toLowerCase();
+  const showPicker = globalBanPickerOpen || query.length > 0;
+  const picker = $("global-ban-picker");
+  picker.hidden = !showPicker;
+  $("global-ban-toggle").textContent = globalBanPickerOpen ? "ซ่อนรายการ" : "เลือกจากรายการ";
+  if (showPicker) {
+    const matched = [...roster.values()].filter(h =>
+      !query || h.name.toLowerCase().includes(query) || h.en.toLowerCase().includes(query)
+    );
+    if (!matched.length) {
+      picker.replaceChildren(node("p", "gb-picker-empty", "ไม่พบฮีโร่ที่ค้นหา"));
+    } else {
+      picker.replaceChildren(...matched.map(hero => {
+        const directBanned = roomConfig.globalBans.includes(hero.id);
+        const ruleBanned = roomConfig.globalBanClasses.includes(hero.type) || roomConfig.globalBanTiers.includes(hero.tier);
+        const btn = node("button", "gb-pick-btn" + (directBanned ? " active" : "") + (ruleBanned ? " rule-banned" : ""));
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(directBanned));
+        btn.title = hero.name + " (" + hero.en + ")";
+        btn.append(portraitOf(hero), node("span", "", hero.name));
+        btn.onclick = () => {
+          if (isPlayer() || started) return;
+          const nextBans = directBanned ?
+            roomConfig.globalBans.filter(x => x !== hero.id) :
+            [...roomConfig.globalBans, hero.id];
+          applyConfig({ ...roomConfig, globalBans: nextBans });
+          if (seat === HOST) revision++;
+          sendState();
+          render();
+        };
+        return btn;
+      }));
+    }
+  }
 }
 function renderLobby(saved, waiting) {
   if (seat === HOST) lobbyMode = "host";
@@ -575,30 +888,54 @@ function renderLobby(saved, waiting) {
     ["ban1-count", roomConfig.ban1],
     ["ban2-count", roomConfig.ban2],
     ["ban-seconds", roomConfig.banSeconds],
-    ["pick-seconds", roomConfig.pickSeconds]
+    ["pick-seconds", roomConfig.pickSeconds],
+    ["match-minutes", Math.floor(roomConfig.matchSeconds / 60)],
+    ["match-seconds", roomConfig.matchSeconds % 60],
+    ["pet-ban-count", Math.max(1, roomConfig.petBan)]
   ]) {
     const el = $(id);
     if (el && document.activeElement !== el && el.value !== String(val)) el.value = String(val);
   }
+  $("pet-ban-enabled").checked = roomConfig.petBan > 0;
+  $("pet-ban-options").hidden = roomConfig.petBan === 0;
+  $("pet-ban-timing").value = roomConfig.petBanTiming;
+
+  renderGlobalBanControls();
 
   const summary = $("lobby-summary");
   const chips = node("div", "lobby-phase-chips");
-  for (const [name, action, groups] of phases) {
+  for (const [name, action, groups, entity] of phases) {
     const perSide = groups.reduce((sum, [side, c]) => sum + (side === 0 ? c : 0), 0);
-    const label = action === "แบน" ?
-      name + (perSide > 1 ? " (สลับแบนฝั่งละ " + perSide + ")" : " (แบนฝั่งละ 1)") :
-      name;
-    const chip = node("span", "phase-chip " + (action === "แบน" ? "ban" : "pick"), label);
+    const label = entity === "pet" ?
+      name + (perSide > 1 ? " (สลับแบนฝั่งละ " + perSide + ")" : " (ฝั่งละ 1)") :
+      action === "แบน" ?
+        name + (perSide > 1 ? " (สลับแบนฝั่งละ " + perSide + ")" : " (แบนฝั่งละ 1)") :
+        name;
+    const chip = node("span", "phase-chip " + (entity === "pet" ? "pet" : action === "แบน" ? "ban" : "pick"), label);
     chips.append(chip);
   }
-  const meta = node("p", "lobby-meta",
-    "แบนฝั่งละ " + totalBans + " ตัว · เลือกฝั่งละ 5 ตัว · รวม " + turns.length + " เทิร์น · เวลาแบน " +
-    roomConfig.banSeconds + " วิ / Pick " + roomConfig.pickSeconds + " วิ");
+  const availHeroes = availableHeroCount();
+  const globalRemoved = roster.size - availHeroes;
+  const metaParts = [
+    "แบนฮีโร่ฝั่งละ " + totalBans + " ตัว",
+    totalPetBans > 0 ? "แบนสัตว์เลี้ยงฝั่งละ " + totalPetBans + " ตัว" : "ไม่แบนสัตว์เลี้ยง",
+    "เลือกฝั่งละ 5 ตัว",
+    "รวม " + turns.length + " เทิร์น",
+    "เวลาแบน " + roomConfig.banSeconds + " วิ / Pick " + roomConfig.pickSeconds + " วิ"
+  ];
+  if (roomConfig.matchSeconds > 0) {
+    const mm = String(Math.floor(roomConfig.matchSeconds / 60)).padStart(2, "0");
+    const ss = String(roomConfig.matchSeconds % 60).padStart(2, "0");
+    metaParts.push("จับเวลาหน้า Match Up " + mm + ":" + ss);
+  }
+  if (globalRemoved > 0) metaParts.push("Global Ban " + globalRemoved + " ตัว (เหลือฮีโร่ " + availHeroes + " ตัว)");
+  const meta = node("p", "lobby-meta", metaParts.join(" · "));
   summary.replaceChildren(chips, meta);
 
   let hint = "";
-  if (!roster.size) hint = "กำลังโหลดคลังฮีโร่จาก 7K Atlas…";
-  else if (roster.size < turns.length) hint = "จำนวนฮีโร่ที่ต้องใช้ (" + turns.length + " ตัว) เกินจำนวนในคลัง (" + roster.size + " ตัว)";
+  if (!roster.size) hint = "กำลังโหลดคลังฮีโร่และสัตว์เลี้ยงจาก 7K Atlas…";
+  else if (availHeroes < heroTurnsCount) hint = "ฮีโร่ที่เหลือหลัง Global Ban (" + availHeroes + " ตัว) ไม่พอสำหรับดราฟ (" + heroTurnsCount + " ตัว)";
+  else if (petRoster.size < petTurnsCount) hint = "จำนวนสัตว์เลี้ยง (" + petRoster.size + " ตัว) ไม่พอสำหรับแบนสัตว์เลี้ยง (" + petTurnsCount + " ตัว)";
   else if (isHostTab && seat !== HOST) hint = "กด \"สร้างห้องออนไลน์\" ด้านบนเพื่อรับลิงก์เชิญผู้เล่น";
   else if (seat === HOST && !networkReady) hint = "รอผู้เล่นเข้าห้องครบ 2 ฝั่ง (" + waiting + "/2)";
   $("start-hint").textContent = hint;
@@ -618,6 +955,7 @@ function render() {
   if (filtersEl) filtersEl.hidden = isSpectatorDraft;
   $("hero-types").hidden = isSpectatorDraft;
   $("pool").hidden = isSpectatorDraft;
+  if ($("pet-pool")) $("pet-pool").hidden = true;
   const confirmEl = document.querySelector(".confirm");
   if (confirmEl) confirmEl.hidden = isSpectatorDraft;
   const footerEl = document.querySelector("footer");
@@ -670,7 +1008,8 @@ function render() {
     if (input.value !== playerNames[side]) input.value = playerNames[side];
   }
   $("start").hidden = isPlayer();
-  $("start").disabled = !roster.size || roster.size < turns.length || (lobbyMode === "host" && seat !== HOST) || (seat === HOST && !networkReady);
+  $("start").disabled = !roster.size || availableHeroCount() < heroTurnsCount || petRoster.size < petTurnsCount ||
+    (lobbyMode === "host" && seat !== HOST) || (seat === HOST && !networkReady);
   $("reset").hidden = isPlayer() || !started;
   $("reset").disabled = !started || pending;
   $("connection").textContent = seat === -1 ? "เล่นเครื่องเดียว" :
@@ -708,7 +1047,23 @@ function render() {
     if ($("match-up").open) $("match-up").close();
   }
 }
-function putRoster(items) {
+function putPetRoster(petItems) {
+  const usable = Array.isArray(petItems) ? petItems.filter(p => p && typeof p.id === "string" &&
+    typeof p.name === "string" && typeof p.en === "string" && rarity.includes(p.tier) && typeof p.image === "string" &&
+    (p.image === "" || p.image.startsWith("https://7katlas.com/images/pets/"))) : [];
+  usable.sort((a, b) => rarity.indexOf(a.tier) - rarity.indexOf(b.tier) || a.en.localeCompare(b.en));
+  petRoster = new Map(usable.map(p => [p.id, p]));
+  $("pet-pool").replaceChildren(...[...petRoster.values()].map(pet => {
+    const card = node("button", "card pet-card");
+    card.type = "button";
+    card.dataset.id = pet.id;
+    card.dataset.tier = pet.tier;
+    card.title = pet.en + " · สัตว์เลี้ยง";
+    card.append(portraitOf(pet), node("small", "tier", pet.tier), node("span", "hero", pet.name), node("small", "tag"));
+    return card;
+  }));
+}
+function putRoster(items, petItems = []) {
   const usable = items.filter(h => h && typeof h.id === "string" && typeof h.name === "string" &&
     typeof h.en === "string" && rarity.includes(h.tier) && typeof h.image === "string" &&
     (h.image === "" || h.image.startsWith("https://7katlas.com/images/heroes/")));
@@ -735,12 +1090,17 @@ function putRoster(items) {
     card.append(node("small", "tag"));
     return card;
   }));
+  putPetRoster(petItems);
   const badge = $("atlas-badge");
-  if (badge) badge.textContent = roster.size ? "คลังฮีโร่ 7K Atlas: " + roster.size + " ตัว" : "โหลดคลังฮีโร่ไม่สำเร็จ";
+  if (badge) {
+    badge.textContent = roster.size ?
+      "คลัง 7K Atlas: ฮีโร่ " + roster.size + " · สัตว์เลี้ยง " + petRoster.size :
+      "โหลดคลังฮีโร่ไม่สำเร็จ";
+  }
   const refreshBtn = $("refresh-roster");
   if (refreshBtn) refreshBtn.disabled = started;
   setStatus(!roster.size ? "โหลดคลังฮีโร่ไม่ได้ ลองรีเฟรชหน้า" :
-    roster.size < turns.length ? "คลังฮีโร่ไม่พอสำหรับเริ่มดราฟ (" + roster.size + "/" + turns.length + " ตัว)" : "");
+    availableHeroCount() < heroTurnsCount ? "ฮีโร่ที่เหลือไม่พอสำหรับเริ่มดราฟ (" + availableHeroCount() + "/" + heroTurnsCount + " ตัว)" : "");
   render();
   if (roster.size && joinInfo && isPlayer() && !peer) joinRoom();
 }
@@ -750,12 +1110,14 @@ function advanceTurn(ids) {
   selected = []; remoteSelected = [[], []]; pending = false;
   showReveal(revealDuration);
   setCountdown(durationForTurn(current()));
+  setMatchCountdown(!current() && roomConfig.matchSeconds > 0 ? roomConfig.matchSeconds * 1000 : 0);
 }
 function sendState() {
   if (seat !== HOST) return;
   const payload = {
     kind: "state", moves, revision, playerNames, started, remaining: timeLeft(),
-    revealRemaining: revealTimeLeft(), notice: lastStatus, online: online.slice(), running: deadline !== null,
+    matchRemaining: matchTimeLeft(), revealRemaining: revealTimeLeft(), notice: lastStatus,
+    online: online.slice(), running: deadline !== null || (matchDeadline !== null && !current()),
     config: { ...roomConfig }
   };
   for (const channel of seatLinks) if (channel?.open) { try { channel.send(payload); } catch { } }
@@ -766,7 +1128,7 @@ function saveHost() {
   try {
     localStorage.setItem(hostStoreKey, JSON.stringify({
       code: roomCode, tokens, bound, moves, revision, playerNames, started, remaining: timeLeft(),
-      config: { ...roomConfig }
+      matchRemaining: matchTimeLeft(), config: { ...roomConfig }
     }));
   } catch { }
 }
@@ -776,16 +1138,21 @@ function tick() {
     render();
   }
   renderCountdown();
+  renderMatchCountdown();
   const turn = current();
   if (!turn || reveal || deadline === null || timeLeft() > 0 || isPlayer()) return;
   const choices = (seat === HOST ? remoteSelected[turn.side] : selected).slice();
   const needsFill = choices.length < turn.count;
-  const available = [...roster.keys()].filter(id => !moves.includes(id) && !choices.includes(id));
-  while (choices.length < turn.count) {
+  const isPet = turn.entity === "pet";
+  const srcRoster = isPet ? petRoster : roster;
+  const used = usedMovesByEntity(turn.entity);
+  const available = [...srcRoster.keys()].filter(id => !used.includes(id) && !choices.includes(id) && (isPet || !isGlobalBanned(id)));
+  while (choices.length < turn.count && available.length > 0) {
     const index = Math.floor(Math.random() * available.length);
     choices.push(available.splice(index, 1)[0]);
   }
-  const message = needsFill ? "ล็อกฮีโร่และสุ่มเติมช่องว่าง" : "ล็อกฮีโร่ที่เลือกไว้";
+  const noun = isPet ? "สัตว์เลี้ยง" : "ฮีโร่";
+  const message = needsFill ? "ล็อก" + noun + "และสุ่มเติมช่องว่าง" : "ล็อก" + noun + "ที่เลือกไว้";
   setStatus("หมดเวลาของ " + playerName(turn.side) + " · " + message);
   advanceTurn(choices);
   sendState();
@@ -799,6 +1166,7 @@ function resetDraft() {
   started = false; moves = []; selected = []; remoteSelected = [[], []]; revision++;
   clearReveal();
   setCountdown(0);
+  setMatchCountdown(0);
   setStatus("");
   sendState();
   render();
@@ -807,7 +1175,7 @@ function startDraft(event) {
   event.preventDefault();
   if (started || isPlayer()) return;
   applyConfig(readConfigInputs());
-  if (roster.size < turns.length || (seat === HOST && !networkReady)) {
+  if (availableHeroCount() < heroTurnsCount || petRoster.size < petTurnsCount || (seat === HOST && !networkReady)) {
     render();
     return;
   }
@@ -852,11 +1220,13 @@ function localMode(message) {
     document.exitFullscreen().catch(() => { });
   }
   const remaining = timeLeft();
+  const matchRem = matchTimeLeft();
   closeEverything();
   seat = -1; lobbyMode = "local"; networkReady = false; pending = false; peerOpen = false;
   online = [false, false]; roomCode = ""; joinInfo = null; stopped = false;
   selected = []; remoteSelected = [[], []];
   setCountdown(remaining);
+  setMatchCountdown(matchRem);
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   setStatus(message);
   render();
@@ -865,11 +1235,13 @@ function localMode(message) {
 /* ======== ผู้ชม = เจ้าของห้อง (ตัวกลางของห้อง) ======== */
 function hostNetworkChanged() {
   const remaining = timeLeft();
+  const matchRem = matchTimeLeft();
   online = seatLinks.map(channel => Boolean(channel?.open));
   const ready = online[0] && online[1];
   if (ready !== networkReady) {
     networkReady = ready;
     setCountdown(remaining);   // ผู้เล่นไม่ครบ = หยุดเวลา, ครบ = เดินต่อ
+    setMatchCountdown(matchRem);
   }
   sendState();
   render();
@@ -985,9 +1357,9 @@ function createRoom(saved) {
   seat = HOST; lobbyMode = "host"; peerOpen = false; hostRetry = 0; networkReady = false;
   online = [false, false]; seatLinks = [null, null]; remoteSelected = [[], []]; selected = []; pending = false;
   clearReveal();
-  const savedConfig = saved && isValidConfigPayload(saved.config) ? saved.config : roomConfig;
+  const savedConfig = saved && saved.config && typeof saved.config === "object" ? sanitizeConfig(saved.config) : roomConfig;
   const savedPlan = computeDraftPlan(savedConfig);
-  if (saved && codePattern.test(saved.code) && validHistory(saved.moves, savedPlan.turnEnds)) {
+  if (saved && codePattern.test(saved.code) && validHistory(saved.moves, savedPlan.turns, savedPlan.turnEnds, savedPlan.config)) {
     applyConfig(savedConfig);
     const matchingPreset = allPresets().find(p => configsEqual(p.config, roomConfig));
     if (matchingPreset) selectedPresetId = matchingPreset.id;
@@ -998,12 +1370,17 @@ function createRoom(saved) {
     started = Boolean(saved.started);
     const maxDur = maxTurnDurationMs();
     setCountdown(Math.min(maxDur, Math.max(0, Number(saved.remaining) || durationForTurn(current()) || maxDur)));
+    const matchMax = (roomConfig.matchSeconds || 0) * 1000;
+    const savedMatchRem = Number(saved.matchRemaining);
+    setMatchCountdown(started && !current() && matchMax > 0 ?
+      Math.min(matchMax, Math.max(0, Number.isFinite(savedMatchRem) ? savedMatchRem : matchMax)) : 0);
     setStatus("กำลังเปิดห้องเดิม…");
   } else {
     roomCode = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
     tokens = [randomToken(), randomToken()]; bound = [null, null];
     moves = []; revision = 0; started = false;
     setCountdown(0);
+    setMatchCountdown(0);
     setStatus("กำลังสร้างห้อง…");
   }
   render();
@@ -1067,9 +1444,11 @@ function joinRoom() {
 function retryJoin(message) {
   if (stopped || !isPlayer()) return;
   const remaining = timeLeft();
+  const matchRem = matchTimeLeft();
   closeEverything();
   networkReady = false; pending = false; selected = [];
   setCountdown(remaining);
+  setMatchCountdown(matchRem);
   setStatus(message);
   render();
   retryTimer = setTimeout(joinRoom, 3000);
@@ -1088,6 +1467,7 @@ function connectPlayer(channel) {
     if (payload.kind === "denied") {
       stopped = true; networkReady = false;
       setCountdown(0);
+      setMatchCountdown(0);
       setStatus(typeof payload.text === "string" ? payload.text.slice(0, 160) : "เข้าห้องไม่ได้");
       closeEverything();
       render();
@@ -1096,6 +1476,7 @@ function connectPlayer(channel) {
     if (payload.kind === "closed") {
       stopped = true; networkReady = false;
       setCountdown(0);
+      setMatchCountdown(0);
       setStatus("ผู้ชมปิดห้องแล้ว");
       closeEverything();
       render();
@@ -1107,10 +1488,13 @@ function connectPlayer(channel) {
     if (!isValidConfigPayload(nextConfig)) return;
     const nextPlan = computeDraftPlan(nextConfig);
     const maxDur = Math.max(nextConfig.banSeconds, nextConfig.pickSeconds, 1) * 1000;
-    if (!validHistory(payload.moves, nextPlan.turnEnds) || !Number.isSafeInteger(payload.revision) || payload.revision < 0 ||
+    const matchMax = (nextPlan.config.matchSeconds || 0) * 1000;
+    const matchRem = payload.matchRemaining ?? 0;
+    if (!validHistory(payload.moves, nextPlan.turns, nextPlan.turnEnds, nextPlan.config) || !Number.isSafeInteger(payload.revision) || payload.revision < 0 ||
       (networkReady && payload.revision < revision) || typeof payload.started !== "boolean" ||
       (!payload.started && payload.moves.length) || !Number.isFinite(payload.remaining) ||
       payload.remaining < 0 || payload.remaining > maxDur ||
+      !Number.isFinite(matchRem) || matchRem < 0 || matchRem > matchMax ||
       !Number.isFinite(delay) || delay < 0 || delay > revealDuration + 500 ||
       !Array.isArray(payload.playerNames) ||
       payload.playerNames.length !== 2 || payload.playerNames.some(name => typeof name !== "string" || name.length > 32) ||
@@ -1129,7 +1513,8 @@ function connectPlayer(channel) {
       if (started && moves.length && delay > 0) showReveal(delay);
     }
     setCountdown(payload.remaining);
-    if (payload.running === false) deadline = null;   // ผู้ชมหยุดเวลาไว้ (มีคนหลุด)
+    setMatchCountdown(started && !current() && matchMax > 0 ? matchRem : 0);
+    if (payload.running === false) { deadline = null; matchDeadline = null; }   // ผู้ชมหยุดเวลาไว้ (มีคนหลุด)
     setStatus(typeof payload.notice === "string" ? payload.notice.slice(0, 160) : "");
     render();
   });
@@ -1140,7 +1525,7 @@ function connectPlayer(channel) {
   channel.on("close", dropped);
   channel.on("error", dropped);
 }
-$("pool").onclick = event => {
+function handlePoolClick(event) {
   const activeRevision = revision;
   tick();
   if (revision !== activeRevision) return;
@@ -1153,7 +1538,9 @@ $("pool").onclick = event => {
   if (isPlayer() && link?.open) link.send({ kind: "preview", ids: selected, revision });
   updatePool();
   renderSelection();
-};
+}
+$("pool").onclick = handlePoolClick;
+$("pet-pool").onclick = handlePoolClick;
 $("hero-types").replaceChildren(...Object.entries(heroTypes).map(([type, [label, symbol, english]]) => {
   const button = node("button", "type-filter");
   button.type = "button";
@@ -1184,19 +1571,24 @@ for (const [side, id] of ["blue-name", "red-name"].entries()) {
   };
 }
 function readConfigInputs() {
-  const parseNonNeg = (id, fallback) => {
+  const parseRange = (id, min, max, fallback) => {
     const n = Number.parseInt($(id)?.value ?? "", 10);
-    return Number.isSafeInteger(n) && n >= 0 && n <= 10000 ? n : fallback;
+    return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
   };
-  const parseSec = (id, fallback) => {
-    const n = Number.parseInt($(id)?.value ?? "", 10);
-    return Number.isSafeInteger(n) && n >= 1 && n <= 999 ? n : fallback;
-  };
+  const matchMins = parseRange("match-minutes", 0, 99, Math.floor(roomConfig.matchSeconds / 60));
+  const matchSecs = parseRange("match-seconds", 0, 59, roomConfig.matchSeconds % 60);
+  const petEnabled = $("pet-ban-enabled").checked;
+  const petCountRaw = Number.parseInt($("pet-ban-count")?.value ?? "", 10);
+  const petBan = !petEnabled ? 0 : (Number.isSafeInteger(petCountRaw) && petCountRaw >= 1 && petCountRaw <= 1000 ? petCountRaw : Math.max(1, roomConfig.petBan));
   return {
-    ban1: parseNonNeg("ban1-count", roomConfig.ban1),
-    ban2: parseNonNeg("ban2-count", roomConfig.ban2),
-    banSeconds: parseSec("ban-seconds", roomConfig.banSeconds),
-    pickSeconds: parseSec("pick-seconds", roomConfig.pickSeconds)
+    ...roomConfig,
+    ban1: parseRange("ban1-count", 0, 10000, roomConfig.ban1),
+    ban2: parseRange("ban2-count", 0, 10000, roomConfig.ban2),
+    banSeconds: parseRange("ban-seconds", 1, 999, roomConfig.banSeconds),
+    pickSeconds: parseRange("pick-seconds", 1, 999, roomConfig.pickSeconds),
+    matchSeconds: matchMins * 60 + matchSecs,
+    petBan,
+    petBanTiming: $("pet-ban-timing").value === "end" ? "end" : "after-ban2"
   };
 }
 function updateConfigFromLobby(normalizeInputs = false) {
@@ -1209,6 +1601,9 @@ function updateConfigFromLobby(normalizeInputs = false) {
     $("ban2-count").value = String(roomConfig.ban2);
     $("ban-seconds").value = String(roomConfig.banSeconds);
     $("pick-seconds").value = String(roomConfig.pickSeconds);
+    $("match-minutes").value = String(Math.floor(roomConfig.matchSeconds / 60));
+    $("match-seconds").value = String(roomConfig.matchSeconds % 60);
+    $("pet-ban-count").value = String(Math.max(1, roomConfig.petBan));
   }
   if (changed && seat === HOST) revision++;
   sendState();
@@ -1244,6 +1639,8 @@ $("preset-select").onchange = event => {
   $("ban2-count").value = String(roomConfig.ban2);
   $("ban-seconds").value = String(roomConfig.banSeconds);
   $("pick-seconds").value = String(roomConfig.pickSeconds);
+  $("match-minutes").value = String(Math.floor(roomConfig.matchSeconds / 60));
+  $("match-seconds").value = String(roomConfig.matchSeconds % 60);
   if (seat === HOST) revision++;
   sendState();
   render();
@@ -1310,15 +1707,37 @@ $("preset-delete-btn").onclick = () => {
   $("ban2-count").value = String(roomConfig.ban2);
   $("ban-seconds").value = String(roomConfig.banSeconds);
   $("pick-seconds").value = String(roomConfig.pickSeconds);
+  $("match-minutes").value = String(Math.floor(roomConfig.matchSeconds / 60));
+  $("match-seconds").value = String(roomConfig.matchSeconds % 60);
   if (seat === HOST) revision++;
   sendState();
   setStatus("ลบ Preset \"" + found.name + "\" แล้ว");
   render();
 };
-for (const id of ["ban1-count", "ban2-count", "ban-seconds", "pick-seconds"]) {
+for (const id of ["ban1-count", "ban2-count", "ban-seconds", "pick-seconds", "match-minutes", "match-seconds", "pet-ban-count"]) {
   $(id).oninput = () => updateConfigFromLobby(false);
   $(id).onchange = () => updateConfigFromLobby(true);
 }
+$("pet-ban-enabled").onchange = () => {
+  if (isPlayer() || started) return;
+  if ($("pet-ban-enabled").checked && Number.parseInt($("pet-ban-count").value, 10) < 1) {
+    $("pet-ban-count").value = "1";
+  }
+  updateConfigFromLobby(true);
+};
+$("pet-ban-timing").onchange = () => updateConfigFromLobby(true);
+$("global-ban-search").oninput = () => renderGlobalBanControls();
+$("global-ban-toggle").onclick = () => {
+  globalBanPickerOpen = !globalBanPickerOpen;
+  renderGlobalBanControls();
+};
+$("global-ban-clear").onclick = () => {
+  if (isPlayer() || started) return;
+  applyConfig({ ...roomConfig, globalBans: [], globalBanClasses: [], globalBanTiers: [] });
+  if (seat === HOST) revision++;
+  sendState();
+  render();
+};
 for (const btn of document.querySelectorAll(".step-btn")) {
   btn.onclick = () => {
     if (isPlayer() || started) return;
@@ -1381,7 +1800,10 @@ function acceptAtlas(event) {
   if (event.source !== atlasFrame?.contentWindow || event.data?.kind !== "7k-atlas-rta") return;
   clearTimeout(atlasTimer);
   if (atlasFrame) { atlasFrame.remove(); atlasFrame = null; }
-  putRoster(Array.isArray(event.data.items) ? event.data.items : []);
+  putRoster(
+    Array.isArray(event.data.items) ? event.data.items : [],
+    Array.isArray(event.data.pets) ? event.data.pets : []
+  );
 }
 window.addEventListener("message", acceptAtlas);
 
@@ -1389,23 +1811,30 @@ function loadAtlasRoster(isManual = false) {
   if (started) return;
   clearTimeout(atlasTimer);
   if (atlasFrame) { atlasFrame.remove(); atlasFrame = null; }
-  if (isManual) setStatus("กำลังอัปเดตข้อมูลและภาพฮีโร่ล่าสุดจาก 7K Atlas…");
+  if (isManual) setStatus("กำลังอัปเดตข้อมูลและภาพฮีโร่และสัตว์เลี้ยงล่าสุดจาก 7K Atlas…");
   const badge = $("atlas-badge");
-  if (badge) badge.textContent = "คลังฮีโร่: กำลังอัปเดต…";
+  if (badge) badge.textContent = "คลัง 7K Atlas: กำลังอัปเดต…";
   const refreshBtn = $("refresh-roster");
   if (refreshBtn) refreshBtn.disabled = true;
 
   atlasFrame = document.createElement("iframe");
   atlasFrame.hidden = true;
   atlasFrame.setAttribute("sandbox", "allow-scripts");
-  atlasFrame.title = "คลังฮีโร่ 7K Atlas";
+  atlasFrame.title = "คลังฮีโร่และสัตว์เลี้ยง 7K Atlas";
   const cacheBust = Date.now();
-  atlasFrame.srcdoc = '<script src="https://7katlas.com/COMBINE/codex_lite_heroes.js?t=' + cacheBust + '"><\/script><script>' +
+  atlasFrame.srcdoc = '<script src="https://7katlas.com/COMBINE/codex_lite_heroes.js?t=' + cacheBust + '"><\/script>' +
+    '<script src="https://7katlas.com/COMBINE/pets-L.js?t=' + cacheBust + '"><\/script>' +
+    '<script src="https://7katlas.com/COMBINE/pets-R.js?t=' + cacheBust + '"><\/script><script>' +
     'const items = typeof HEROES === "undefined" ? [] : HEROES.filter(h => h.status !== "unreleased").map(h => {' +
     'const p=h.portraits||{}, src=p.awk||p.s6||p.s5||p.s4||p.s3;' +
     'const type = typeof h.type === "string" ? h.type.trim().toLowerCase() : "";' +
     'return {id:h.id,name:h.name_th||h.name,en:h.name,tier:h.rarity,type,image:src ? new URL(src,"https://7katlas.com/").href : ""};' +
-    '}); parent.postMessage({kind:"7k-atlas-rta",items},"*");<\/script>';
+    '});' +
+    'const rawPets = [...(typeof PETS_L === "undefined" ? [] : PETS_L), ...(typeof PETS_R === "undefined" ? [] : PETS_R)];' +
+    'const pets = rawPets.filter(p => p.status !== "unreleased").map(p => ({' +
+    'id:p.id,name:p.name_th||p.name,en:p.name,tier:p.rarity,image:p.icon ? new URL(p.icon,"https://7katlas.com/").href : ""' +
+    '}));' +
+    'parent.postMessage({kind:"7k-atlas-rta",items,pets},"*");<\/script>';
   atlasTimer = setTimeout(() => {
     if (refreshBtn) refreshBtn.disabled = started;
     if (!roster.size) setStatus("โหลดคลังฮีโร่นานกว่าปกติ ตรวจอินเทอร์เน็ตแล้วลองรีเฟรช");

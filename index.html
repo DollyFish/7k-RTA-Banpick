@@ -16,7 +16,8 @@
         <div class="top-meta">
           <p id="connection">เล่นเครื่องเดียว</p>
           <span id="atlas-badge" class="atlas-badge">คลังฮีโร่: กำลังโหลด…</span>
-          <button id="refresh-roster" type="button" class="mini-btn" title="ดึงข้อมูลและภาพฮีโร่ล่าสุดจาก 7K Atlas">↻ อัปเดตฮีโร่</button>
+          <button id="refresh-roster" type="button" class="mini-btn" title="ดึงข้อมูลและภาพฮีโร่ล่าสุดจาก 7K Atlas">↻
+            อัปเดตฮีโร่</button>
         </div>
       </div><button id="reset" type="button">เริ่มใหม่</button>
     </header>
@@ -65,7 +66,8 @@
           <button id="preset-delete-btn" type="button" hidden>ลบ Preset</button>
         </div>
         <div id="preset-create-row" class="preset-create-row" hidden>
-          <input id="preset-name-input" type="text" maxlength="32" placeholder="กรอกชื่อ Preset ใหม่…" autocomplete="off">
+          <input id="preset-name-input" type="text" maxlength="32" placeholder="กรอกชื่อ Preset ใหม่…"
+            autocomplete="off">
           <button id="preset-save-btn" type="button" class="gold">บันทึก Preset</button>
           <button id="preset-cancel-btn" type="button">ยกเลิก</button>
         </div>
@@ -87,17 +89,21 @@
               <div class="number-field">
                 <label for="ban1-count">แบนช่วงแรก (Ban 1)</label>
                 <div class="stepper">
-                  <button type="button" class="step-btn" data-target="ban1-count" data-delta="-1" aria-label="ลดแบนช่วงแรก">−</button>
+                  <button type="button" class="step-btn" data-target="ban1-count" data-delta="-1"
+                    aria-label="ลดแบนช่วงแรก">−</button>
                   <input id="ban1-count" type="number" min="0" step="1" value="1">
-                  <button type="button" class="step-btn" data-target="ban1-count" data-delta="1" aria-label="เพิ่มแบนช่วงแรก">+</button>
+                  <button type="button" class="step-btn" data-target="ban1-count" data-delta="1"
+                    aria-label="เพิ่มแบนช่วงแรก">+</button>
                 </div>
               </div>
               <div class="number-field">
                 <label for="ban2-count">แบนช่วงกลาง (Ban 2)</label>
                 <div class="stepper">
-                  <button type="button" class="step-btn" data-target="ban2-count" data-delta="-1" aria-label="ลดแบนช่วงกลาง">−</button>
+                  <button type="button" class="step-btn" data-target="ban2-count" data-delta="-1"
+                    aria-label="ลดแบนช่วงกลาง">−</button>
                   <input id="ban2-count" type="number" min="0" step="1" value="1">
-                  <button type="button" class="step-btn" data-target="ban2-count" data-delta="1" aria-label="เพิ่มแบนช่วงกลาง">+</button>
+                  <button type="button" class="step-btn" data-target="ban2-count" data-delta="1"
+                    aria-label="เพิ่มแบนช่วงกลาง">+</button>
                 </div>
               </div>
             </div>
@@ -108,20 +114,90 @@
               <div class="number-field">
                 <label for="ban-seconds">เวลาแบนแต่ละครั้ง (วินาที)</label>
                 <div class="stepper">
-                  <button type="button" class="step-btn" data-target="ban-seconds" data-delta="-5" aria-label="ลดเวลาแบน 5 วินาที">−5</button>
+                  <button type="button" class="step-btn" data-target="ban-seconds" data-delta="-5"
+                    aria-label="ลดเวลาแบน 5 วินาที">−5</button>
                   <input id="ban-seconds" type="number" min="1" max="999" step="1" value="60">
-                  <button type="button" class="step-btn" data-target="ban-seconds" data-delta="5" aria-label="เพิ่มเวลาแบน 5 วินาที">+5</button>
+                  <button type="button" class="step-btn" data-target="ban-seconds" data-delta="5"
+                    aria-label="เพิ่มเวลาแบน 5 วินาที">+5</button>
                 </div>
               </div>
               <div class="number-field">
                 <label for="pick-seconds">เวลา Pick แต่ละครั้ง (วินาที)</label>
                 <div class="stepper">
-                  <button type="button" class="step-btn" data-target="pick-seconds" data-delta="-5" aria-label="ลดเวลา Pick 5 วินาที">−5</button>
+                  <button type="button" class="step-btn" data-target="pick-seconds" data-delta="-5"
+                    aria-label="ลดเวลา Pick 5 วินาที">−5</button>
                   <input id="pick-seconds" type="number" min="1" max="999" step="1" value="60">
-                  <button type="button" class="step-btn" data-target="pick-seconds" data-delta="5" aria-label="เพิ่มเวลา Pick 5 วินาที">+5</button>
+                  <button type="button" class="step-btn" data-target="pick-seconds" data-delta="5"
+                    aria-label="เพิ่มเวลา Pick 5 วินาที">+5</button>
                 </div>
               </div>
             </div>
+          </div>
+          <div class="setup-group">
+            <h3 class="setup-group-title">เวลานับถอยหลังหน้า Match Up (นาที : วินาที)</h3>
+            <div class="match-time-fields">
+              <div class="number-field">
+                <label for="match-minutes">นาที</label>
+                <input id="match-minutes" type="number" min="0" max="99" step="1" value="0">
+              </div>
+              <span class="time-colon" aria-hidden="true">:</span>
+              <div class="number-field">
+                <label for="match-seconds">วินาที</label>
+                <input id="match-seconds" type="number" min="0" max="59" step="1" value="0">
+              </div>
+              <span class="match-time-hint">ใส่ 00 : 00 หากไม่ต้องการจับเวลา</span>
+            </div>
+          </div>
+          <div class="setup-group">
+            <div class="setup-group-head">
+              <h3 class="setup-group-title">แบนสัตว์เลี้ยง (Pet Ban)</h3>
+              <label class="toggle-check" for="pet-ban-enabled">
+                <input id="pet-ban-enabled" type="checkbox">
+                <span>เปิดใช้แบนสัตว์เลี้ยง</span>
+              </label>
+            </div>
+            <div id="pet-ban-options" class="setup-row two-col" hidden>
+              <div class="number-field">
+                <label for="pet-ban-count">จำนวนแบนสัตว์เลี้ยง (ตัว/ฝั่ง)</label>
+                <div class="stepper">
+                  <button type="button" class="step-btn" data-target="pet-ban-count" data-delta="-1"
+                    aria-label="ลดจำนวนแบนสัตว์เลี้ยง">−</button>
+                  <input id="pet-ban-count" type="number" min="1" step="1" value="1">
+                  <button type="button" class="step-btn" data-target="pet-ban-count" data-delta="1"
+                    aria-label="เพิ่มจำนวนแบนสัตว์เลี้ยง">+</button>
+                </div>
+              </div>
+              <label for="pet-ban-timing">ช่วงเวลาที่แบนสัตว์เลี้ยง
+                <select id="pet-ban-timing">
+                  <option value="after-ban2">หลังจาก Ban 2 (ช่วงกลาง)</option>
+                  <option value="end">ตอนจบดราฟ (ก่อนขึ้น Match Up)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="setup-group">
+            <div class="setup-group-head">
+              <h3 class="setup-group-title">Global Ban <span id="global-ban-count" class="gb-count">แบนแล้ว 0 ตัว</span>
+              </h3>
+              <button id="global-ban-clear" type="button" class="mini-btn" hidden>ล้างทั้งหมด</button>
+            </div>
+            <div class="gb-filters">
+              <div class="gb-filter-block">
+                <span class="gb-sub-label">แบนทั้งคลาส</span>
+                <div id="global-ban-classes" class="gb-chip-group" role="group" aria-label="แบนทั้งคลาส"></div>
+              </div>
+              <div class="gb-filter-block">
+                <span class="gb-sub-label">แบนทั้งระดับ</span>
+                <div id="global-ban-tiers" class="gb-chip-group" role="group" aria-label="แบนทั้งระดับ"></div>
+              </div>
+            </div>
+            <div class="gb-hero-add">
+              <input id="global-ban-search" type="search"
+                placeholder="ค้นหาชื่อฮีโร่ไทย/อังกฤษเพื่อ Global Ban (ใส่ได้ไม่จำกัด)…" autocomplete="off">
+              <button id="global-ban-toggle" type="button">เลือกจากรายการ</button>
+            </div>
+            <div id="global-ban-chips" class="gb-selected-chips" hidden></div>
+            <div id="global-ban-picker" class="gb-picker" hidden></div>
           </div>
         </div>
         <div id="lobby-summary" class="lobby-summary"></div>
@@ -149,10 +225,10 @@
     <div class="board">
       <aside id="blue" class="team" aria-label="ทีมฟ้า"></aside>
       <section class="center" aria-labelledby="roster-title">
-        <h2 id="roster-title">คลังฮีโร่ <span id="hero-count"></span></h2>
+        <h2 id="roster-title"><span id="roster-label">คลังฮีโร่</span> <span id="hero-count"></span></h2>
         <div class="filters">
-          <input id="search" type="search" placeholder="ค้นหาชื่อไทยหรืออังกฤษ" aria-label="ค้นหาฮีโร่">
-          <select id="tier" aria-label="ระดับฮีโร่">
+          <input id="search" type="search" placeholder="ค้นหาชื่อไทยหรืออังกฤษ" aria-label="ค้นหาฮีโร่หรือสัตว์เลี้ยง">
+          <select id="tier" aria-label="ระดับ">
             <option value="all">ทุกระดับ</option>
             <option>L++</option>
             <option>L+</option>
@@ -163,7 +239,8 @@
         </div>
         <div id="hero-types" class="type-filters" role="group" aria-label="ประเภทฮีโร่"></div>
         <div id="pool"></div>
-        <p id="empty" hidden>ไม่พบฮีโร่ที่ตรงกับตัวกรอง</p>
+        <div id="pet-pool" hidden></div>
+        <p id="empty" hidden>ไม่พบรายการที่ตรงกับตัวกรอง</p>
         <div class="confirm"><span id="selection"></span><button id="confirm" class="gold" type="button"
             aria-describedby="selection" disabled>ยืนยัน Ban</button></div>
         <div id="spectator-live" class="spectator-live" hidden></div>
@@ -183,7 +260,10 @@
     <div class="match-stage">
       <form class="match-dismiss" method="dialog"><button id="close-match" type="submit" aria-label="ปิด Match Up"
           autofocus>×</button></form>
-      <h2 id="match-title">Match Up</h2>
+      <div class="match-head">
+        <span id="match-timer" class="match-timer" role="timer" aria-label="เวลานับถอยหลัง Match Up" hidden>00:00</span>
+        <h2 id="match-title">Match Up</h2>
+      </div>
       <div class="match-teams">
         <section id="match-blue" class="match-team"></section>
         <div class="versus" aria-label="พบกับ">VS</div>
