@@ -14,6 +14,7 @@ const DEFAULT_CONFIG = {
   bestOf: 1,
   petBan: 0,
   petBanTiming: "after-ban2",
+  playerGlobalBan: false,
   globalBans: [],
   globalBanClasses: [],
   globalBanTiers: []
@@ -50,10 +51,11 @@ function sanitizeConfig(raw) {
   const bestOf = normalizeBestOf(raw?.bestOf, DEFAULT_CONFIG.bestOf);
   const petBan = Number.isSafeInteger(raw?.petBan) && raw.petBan >= 0 && raw.petBan <= 1000 ? raw.petBan : DEFAULT_CONFIG.petBan;
   const petBanTiming = raw?.petBanTiming === "end" ? "end" : "after-ban2";
+  const playerGlobalBan = Boolean(raw?.playerGlobalBan);
   const globalBans = uniqueStrings(raw?.globalBans);
   const globalBanClasses = uniqueStrings(raw?.globalBanClasses, t => t !== "all" && Object.hasOwn(heroTypes, t));
   const globalBanTiers = uniqueStrings(raw?.globalBanTiers, r => rarity.includes(r));
-  return { ban1, ban2, banSeconds, pickSeconds, matchSeconds, bestOf, petBan, petBanTiming, globalBans, globalBanClasses, globalBanTiers };
+  return { ban1, ban2, banSeconds, pickSeconds, matchSeconds, bestOf, petBan, petBanTiming, playerGlobalBan, globalBans, globalBanClasses, globalBanTiers };
 }
 function isValidConfigPayload(raw) {
   return raw && typeof raw === "object" &&
@@ -65,6 +67,7 @@ function isValidConfigPayload(raw) {
     (raw.bestOf === undefined || (Number.isSafeInteger(raw.bestOf) && raw.bestOf >= 1 && raw.bestOf <= 99 && raw.bestOf % 2 === 1)) &&
     Number.isSafeInteger(raw.petBan) && raw.petBan >= 0 && raw.petBan <= 1000 &&
     (raw.petBanTiming === "after-ban2" || raw.petBanTiming === "end") &&
+    (raw.playerGlobalBan === undefined || typeof raw.playerGlobalBan === "boolean") &&
     Array.isArray(raw.globalBans) && raw.globalBans.length <= 5000 &&
     raw.globalBans.every(id => typeof id === "string" && id.length <= 80) &&
     Array.isArray(raw.globalBanClasses) && raw.globalBanClasses.every(t => typeof t === "string" && t !== "all" && Object.hasOwn(heroTypes, t)) &&
@@ -175,7 +178,7 @@ const hostStoreKey = "7k-rta-host-room";
 const peerOptions = { host: "0.peerjs.com", port: 443, secure: true };
 let roster = new Map(), petRoster = new Map(), moves = [], selected = [], remoteSelected = [[], []];
 let playerNames = ["", ""], started = false, revision = 0, seat = -1;
-let competitors = [{ name: "", score: 0 }, { name: "", score: 0 }];
+let competitors = [{ name: "", score: 0, globalBans: [] }, { name: "", score: 0, globalBans: [] }];
 let sideSlots = [0, 1];
 let roundNumber = 1;
 let roundWinner = null;
@@ -197,6 +200,8 @@ function randomToken() {
 function isPlayer() { return seat === 0 || seat === 1; }
 let lobbyMode = "local";
 let globalBanPickerOpen = false;
+let personalBanPickerSlot = null;
+let personalBanQueries = ["", ""];
 let selectedPresetId = DEFAULT_PRESET_ID;
 let customPresets = (() => {
   try {
@@ -218,6 +223,7 @@ function arraysEqual(a, b) {
 function configsEqual(a, b) {
   return a.ban1 === b.ban1 && a.ban2 === b.ban2 && a.banSeconds === b.banSeconds && a.pickSeconds === b.pickSeconds &&
     a.matchSeconds === b.matchSeconds && a.bestOf === b.bestOf && a.petBan === b.petBan && a.petBanTiming === b.petBanTiming &&
+    Boolean(a.playerGlobalBan) === Boolean(b.playerGlobalBan) &&
     arraysEqual(a.globalBans, b.globalBans) && arraysEqual(a.globalBanClasses, b.globalBanClasses) &&
     arraysEqual(a.globalBanTiers, b.globalBanTiers);
 }
@@ -228,20 +234,23 @@ function validPermutation(arr) {
 function sanitizeCompetitors(rawList, fallbackNames = ["", ""]) {
   if (!Array.isArray(rawList) || rawList.length !== 2) {
     return [
-      { name: typeof fallbackNames?.[0] === "string" ? fallbackNames[0].slice(0, 32) : "", score: 0 },
-      { name: typeof fallbackNames?.[1] === "string" ? fallbackNames[1].slice(0, 32) : "", score: 0 }
+      { name: typeof fallbackNames?.[0] === "string" ? fallbackNames[0].slice(0, 32) : "", score: 0, globalBans: [] },
+      { name: typeof fallbackNames?.[1] === "string" ? fallbackNames[1].slice(0, 32) : "", score: 0, globalBans: [] }
     ];
   }
   return rawList.map((c, idx) => ({
     name: typeof c?.name === "string" ? c.name.slice(0, 32) : (typeof fallbackNames?.[idx] === "string" ? fallbackNames[idx].slice(0, 32) : ""),
-    score: Number.isSafeInteger(c?.score) && c.score >= 0 && c.score <= 99 ? c.score : 0
+    score: Number.isSafeInteger(c?.score) && c.score >= 0 && c.score <= 99 ? c.score : 0,
+    globalBans: uniqueStrings(c?.globalBans)
   }));
 }
 function isValidCompetitorsPayload(rawList) {
   return Array.isArray(rawList) && rawList.length === 2 && rawList.every(c =>
     c && typeof c === "object" &&
     typeof c.name === "string" && c.name.length <= 32 &&
-    Number.isSafeInteger(c.score) && c.score >= 0 && c.score <= 99
+    Number.isSafeInteger(c.score) && c.score >= 0 && c.score <= 99 &&
+    (c.globalBans === undefined || (Array.isArray(c.globalBans) && c.globalBans.length <= 5000 &&
+      c.globalBans.every(id => typeof id === "string" && id.length <= 80)))
   );
 }
 function syncPlayerNames() {
@@ -274,10 +283,31 @@ function isGlobalBanned(heroOrId, cfg = roomConfig) {
     cfg.globalBanClasses.includes(hero.type) ||
     cfg.globalBanTiers.includes(hero.tier);
 }
+function isPersonalGlobalBanned(heroOrId, slot, compList = competitors, cfg = roomConfig) {
+  if (!cfg.playerGlobalBan || (slot !== 0 && slot !== 1)) return false;
+  const id = typeof heroOrId === "string" ? heroOrId : heroOrId?.id;
+  if (!id) return false;
+  return Boolean(compList[slot]?.globalBans?.includes(id));
+}
+function isHeroBannedForTurn(heroOrId, turn, slotMap = sideSlots, compList = competitors, cfg = roomConfig) {
+  if (!turn || turn.entity !== "hero") return false;
+  if (isGlobalBanned(heroOrId, cfg)) return true;
+  if (turn.action === "เลือก") {
+    return isPersonalGlobalBanned(heroOrId, slotMap[turn.side], compList, cfg);
+  }
+  return false;
+}
 function availableHeroCount(cfg = roomConfig) {
   let count = 0;
   for (const hero of roster.values()) {
     if (!isGlobalBanned(hero, cfg)) count++;
+  }
+  return count;
+}
+function availableHeroCountForSlot(slot, cfg = roomConfig, compList = competitors) {
+  let count = 0;
+  for (const hero of roster.values()) {
+    if (!isGlobalBanned(hero, cfg) && !isPersonalGlobalBanned(hero, slot, compList, cfg)) count++;
   }
   return count;
 }
@@ -328,7 +358,7 @@ function matchTimeLeft() {
 function setMatchCountdown(duration) {
   matchPausedTime = started && !current() && roomConfig.matchSeconds > 0 ? duration : 0;
   const start = Math.max(performance.now(), reveal?.endsAt ?? 0);
-  matchDeadline = started && !current() && roomConfig.matchSeconds > 0 && (seat === -1 || networkReady) ?
+  matchDeadline = started && !current() && roomConfig.matchSeconds > 0 ?
     start + matchPausedTime : null;
 }
 function renderMatchCountdown() {
@@ -364,9 +394,9 @@ function validSelection(ids, turn, complete) {
   const srcRoster = turn.entity === "pet" ? petRoster : roster;
   const used = usedMovesByEntity(turn.entity);
   return ids.every(id => typeof id === "string" && srcRoster.has(id) && !used.includes(id) &&
-    (turn.entity !== "hero" || !isGlobalBanned(id)));
+    !isHeroBannedForTurn(id, turn));
 }
-function validHistory(history, targetTurns = turns, targetEnds = turnEnds, cfg = roomConfig) {
+function validHistory(history, targetTurns = turns, targetEnds = turnEnds, cfg = roomConfig, slotMap = sideSlots, compList = competitors) {
   if (!Array.isArray(history) || !targetEnds.has(history.length) || history.length > targetTurns.length) return false;
   const seenHero = new Set(), seenPet = new Set();
   for (let i = 0; i < history.length; i++) {
@@ -377,7 +407,7 @@ function validHistory(history, targetTurns = turns, targetEnds = turnEnds, cfg =
       if (!petRoster.has(id) || seenPet.has(id)) return false;
       seenPet.add(id);
     } else {
-      if (!roster.has(id) || seenHero.has(id) || isGlobalBanned(id, cfg)) return false;
+      if (!roster.has(id) || seenHero.has(id) || isHeroBannedForTurn(id, turn, slotMap, compList, cfg)) return false;
       seenHero.add(id);
     }
   }
@@ -431,6 +461,14 @@ function panel(side) {
   }
   header.append(buildTeamHeading("h2", side), note);
   team.replaceChildren(header);
+
+  const personalBans = roomConfig.playerGlobalBan ? competitors[sideSlots[side]].globalBans : [];
+  if (personalBans.length > 0) {
+    const names = personalBans.map(id => roster.get(id)?.name || id);
+    const pNote = node("p", "personal-ban-summary", "🔒 Global รายคน (" + personalBans.length + "): " + names.join(", "));
+    pNote.title = names.join(", ");
+    team.append(pNote);
+  }
 
   const countMoves = presentedMoves();
   const pickedHeroes = teamItems(side, "เลือก", "hero", countMoves);
@@ -660,17 +698,21 @@ function updatePool() {
       const hero = roster.get(button.dataset.id);
       const i = usedIndexForEntity("hero", hero.id, revealedCount);
       const gBan = isGlobalBanned(hero);
-      button.hidden = (hideUsed && (i >= 0 || gBan)) || (tier !== "all" && hero.tier !== tier) ||
+      const pBan = activeTurn && activeTurn.entity === "hero" && activeTurn.action === "เลือก" &&
+        isPersonalGlobalBanned(hero, sideSlots[activeTurn.side]);
+      const anyBan = gBan || pBan;
+      button.hidden = (hideUsed && (i >= 0 || anyBan)) || (tier !== "all" && hero.tier !== tier) ||
         (heroType !== "all" && hero.type !== heroType) ||
         ![hero.name, hero.en].some(name => name.toLowerCase().includes(query));
       if (!button.hidden) visible++;
-      button.disabled = i >= 0 || gBan || !canAct;
-      button.classList.toggle("used", i >= 0 || gBan);
-      button.classList.toggle("banned", (i >= 0 && turns[i].action === "แบน") || gBan);
-      button.classList.toggle("global-banned", gBan);
+      button.disabled = i >= 0 || anyBan || !canAct;
+      button.classList.toggle("used", i >= 0 || anyBan);
+      button.classList.toggle("banned", (i >= 0 && turns[i].action === "แบน") || anyBan);
+      button.classList.toggle("global-banned", anyBan);
+      button.classList.toggle("personal-banned", pBan && !gBan);
       button.setAttribute("aria-pressed", String(selected.includes(hero.id)));
-      button.classList.toggle("peek", seat === HOST && i < 0 && !gBan && peekSide !== undefined && remoteSelected[peekSide].includes(hero.id));
-      button.lastElementChild.textContent = i >= 0 ? turns[i].action : gBan ? "Global" : "";
+      button.classList.toggle("peek", seat === HOST && i < 0 && !anyBan && peekSide !== undefined && remoteSelected[peekSide].includes(hero.id));
+      button.lastElementChild.textContent = i >= 0 ? turns[i].action : gBan ? "Global" : pBan ? "ล็อกรายคน" : "";
     }
     $("hero-count").textContent = roster.size ? visible + " ตัว" : "";
     $("empty").hidden = !roster.size || visible > 0;
@@ -704,13 +746,22 @@ function renderBarBans() {
 
   const moveCount = presentedMoves();
   const totalSlots = totalBans + totalPetBans;
+  const showBarScore = roomConfig.bestOf > 1;
   for (const side of [0, 1]) {
     const container = side === 0 ? blueBarBans : redBarBans;
-    container.style.setProperty("--ban-count", String(Math.max(1, totalSlots)));
-    container.dataset.empty = totalSlots === 0 ? "1" : "0";
+    container.style.setProperty("--ban-count", String(Math.max(1, totalSlots + (showBarScore ? 1 : 0))));
+    container.dataset.empty = (totalSlots === 0 && !showBarScore) ? "1" : "0";
     const heroes = teamItems(side, "แบน", "hero", moveCount);
     const pets = teamItems(side, "แบน", "pet", moveCount);
     const slots = [];
+    if (showBarScore) {
+      const score = competitors[sideSlots[side]].score;
+      const scoreBox = node("div", "bar-score", String(score));
+      scoreBox.dataset.side = String(side);
+      scoreBox.title = playerName(side) + " · คะแนน " + score + " / " + winsNeeded();
+      scoreBox.setAttribute("aria-label", "คะแนน " + playerName(side) + ": " + score);
+      slots.push(scoreBox);
+    }
     for (let i = 0; i < totalBans; i++) {
       const hero = heroes[i];
       const slot = node("div", "bar-ban-slot" + (hero ? " filled banned" : ""));
@@ -828,6 +879,13 @@ function prepareNextRound() {
     document.exitFullscreen().catch(() => { });
   }
   if ($("match-up").open) $("match-up").close();
+  if (roomConfig.playerGlobalBan) {
+    for (const side of [0, 1]) {
+      const slot = sideSlots[side];
+      const pickedIds = moves.filter((_, i) => turns[i]?.side === side && turns[i]?.action === "เลือก" && turns[i]?.entity === "hero");
+      competitors[slot].globalBans = uniqueStrings([...competitors[slot].globalBans, ...pickedIds]);
+    }
+  }
   if (roundWinner !== null) roundNumber = Math.min(999, roundNumber + 1);
   roundWinner = null;
   started = false; moves = []; selected = []; remoteSelected = [[], []]; pending = false;
@@ -841,7 +899,8 @@ function prepareNextRound() {
 }
 function resetSeries() {
   if (isPlayer()) return;
-  if ((competitors[0].score > 0 || competitors[1].score > 0 || roundNumber > 1) &&
+  if ((competitors[0].score > 0 || competitors[1].score > 0 || roundNumber > 1 ||
+    competitors[0].globalBans.length > 0 || competitors[1].globalBans.length > 0) &&
     !confirm("รีเซ็ตคะแนนซีรีส์ทั้งหมดกลับเป็น 0 - 0?")) return;
   if (document.fullscreenElement && document.exitFullscreen) {
     document.exitFullscreen().catch(() => { });
@@ -849,6 +908,8 @@ function resetSeries() {
   if ($("match-up").open) $("match-up").close();
   competitors[0].score = 0;
   competitors[1].score = 0;
+  competitors[0].globalBans = [];
+  competitors[1].globalBans = [];
   roundNumber = 1;
   roundWinner = null;
   if (started && !current()) {
@@ -1059,6 +1120,119 @@ function renderGlobalBanControls() {
       }));
     }
   }
+
+  const pEnabled = Boolean(roomConfig.playerGlobalBan);
+  $("player-global-ban-enabled").checked = pEnabled;
+  $("player-global-ban-box").hidden = !pEnabled;
+  $("player-global-ban-hint").textContent = pEnabled ?
+    "เปิดอยู่ · ฮีโร่ที่ล็อคจะห้ามเฉพาะคนนั้น Pick (ฮีโร่ที่ Pick ในรอบก่อนจะถูกเพิ่มให้อัตโนมัติเมื่อเริ่มรอบถัดไป และย้ายตามชื่อเมื่อสลับฝั่ง)" :
+    "ปิดอยู่ · เปิดเพื่อล็อคฮีโร่เฉพาะรายคน (และล็อคฮีโร่ที่ Pick แล้วจากรอบก่อนให้อัตโนมัติ)";
+  if (pEnabled) {
+    $("player-global-ban-box").replaceChildren(...[0, 1].map(slot => {
+      const assignedSide = sideSlots.indexOf(slot);
+      const list = competitors[slot].globalBans;
+      const card = node("div", "gb-person-card");
+      card.dataset.side = String(assignedSide);
+
+      const head = node("div", "gb-person-head");
+      const titleGroup = node("div", "gb-person-title");
+      titleGroup.append(
+        node("strong", "", slotLabel(slot)),
+        node("span", "gb-person-side", sides[assignedSide] + " · ล็อค " + list.length + " ตัว")
+      );
+      const actions = node("div", "gb-person-actions");
+      if (list.length > 0) {
+        const clearBtn = node("button", "mini-btn", "ล้าง");
+        clearBtn.type = "button";
+        clearBtn.onclick = () => {
+          if (isPlayer() || started) return;
+          competitors[slot].globalBans = [];
+          if (seat === HOST) revision++;
+          sendState();
+          render();
+        };
+        actions.append(clearBtn);
+      }
+      const pickToggle = node("button", "mini-btn", personalBanPickerSlot === slot ? "ซ่อนรายการ" : "+ เลือกฮีโร่");
+      pickToggle.type = "button";
+      pickToggle.onclick = () => {
+        personalBanPickerSlot = personalBanPickerSlot === slot ? null : slot;
+        renderGlobalBanControls();
+      };
+      actions.append(pickToggle);
+      head.append(titleGroup, actions);
+      card.append(head);
+
+      if (list.length > 0) {
+        const chips = node("div", "gb-selected-chips");
+        for (const id of list) {
+          const hero = roster.get(id);
+          const chip = node("button", "gb-selected-chip");
+          chip.type = "button";
+          chip.title = "คลิกเพื่อปลดล็อคออกจาก " + slotLabel(slot);
+          chip.append(node("span", "", hero ? hero.name : id), node("span", "gb-x", "×"));
+          chip.onclick = () => {
+            if (isPlayer() || started) return;
+            competitors[slot].globalBans = competitors[slot].globalBans.filter(x => x !== id);
+            if (seat === HOST) revision++;
+            sendState();
+            render();
+          };
+          chips.append(chip);
+        }
+        card.append(chips);
+      } else {
+        card.append(node("p", "gb-person-empty", "ยังไม่มีฮีโร่ที่ถูกล็อคสำหรับ " + slotLabel(slot)));
+      }
+
+      if (personalBanPickerSlot === slot) {
+        const searchInput = document.createElement("input");
+        searchInput.type = "search";
+        searchInput.className = "gb-person-search";
+        searchInput.placeholder = "ค้นหาฮีโร่เพื่อล็อคให้ " + slotLabel(slot) + "…";
+        searchInput.value = personalBanQueries[slot];
+        searchInput.autocomplete = "off";
+        searchInput.oninput = event => {
+          personalBanQueries[slot] = event.target.value;
+          const pickerBox = card.querySelector(".gb-picker");
+          if (pickerBox) fillPersonalBanPicker(pickerBox, slot);
+        };
+        const pickerBox = node("div", "gb-picker gb-person-picker");
+        fillPersonalBanPicker(pickerBox, slot);
+        card.append(searchInput, pickerBox);
+      }
+      return card;
+    }));
+  }
+}
+function fillPersonalBanPicker(pickerBox, slot) {
+  const q = personalBanQueries[slot].trim().toLowerCase();
+  const matched = [...roster.values()].filter(h =>
+    !q || h.name.toLowerCase().includes(q) || h.en.toLowerCase().includes(q)
+  );
+  if (!matched.length) {
+    pickerBox.replaceChildren(node("p", "gb-picker-empty", "ไม่พบฮีโร่ที่ค้นหา"));
+    return;
+  }
+  pickerBox.replaceChildren(...matched.map(hero => {
+    const active = competitors[slot].globalBans.includes(hero.id);
+    const roomBanned = isGlobalBanned(hero);
+    const btn = node("button", "gb-pick-btn" + (active ? " active" : "") + (roomBanned ? " rule-banned" : ""));
+    btn.type = "button";
+    btn.setAttribute("aria-pressed", String(active));
+    btn.title = hero.name + " (" + hero.en + ")";
+    btn.append(portraitOf(hero), node("span", "", hero.name));
+    btn.onclick = () => {
+      if (isPlayer() || started) return;
+      competitors[slot].globalBans = active ?
+        competitors[slot].globalBans.filter(x => x !== hero.id) :
+        uniqueStrings([...competitors[slot].globalBans, hero.id]);
+      if (seat === HOST) revision++;
+      sendState();
+      render();
+    };
+    return btn;
+  }));
 }
 function renderLobby(saved, waiting) {
   if (seat === HOST) lobbyMode = "host";
@@ -1185,13 +1359,18 @@ function renderLobby(saved, waiting) {
     const ss = String(roomConfig.matchSeconds % 60).padStart(2, "0");
     metaParts.push("จับเวลาหน้า Match Up " + mm + ":" + ss);
   }
-  if (globalRemoved > 0) metaParts.push("Global Ban " + globalRemoved + " ตัว (เหลือฮีโร่ " + availHeroes + " ตัว)");
+  if (globalRemoved > 0) metaParts.push("Global Ban กลาง " + globalRemoved + " ตัว (เหลือฮีโร่ " + availHeroes + " ตัว)");
+  if (roomConfig.playerGlobalBan) {
+    metaParts.push("Global Ban รายบุคคล (เปิด: " + slotLabel(0) + " " + competitors[0].globalBans.length + " / " + slotLabel(1) + " " + competitors[1].globalBans.length + ")");
+  }
   const meta = node("p", "lobby-meta", metaParts.join(" · "));
   summary.replaceChildren(chips, meta);
 
   let hint = "";
+  const badSlot = roomConfig.playerGlobalBan ? [0, 1].find(s => availableHeroCountForSlot(s) < 5) : undefined;
   if (!roster.size) hint = "กำลังโหลดคลังฮีโร่และสัตว์เลี้ยงจาก 7K Atlas…";
   else if (availHeroes < heroTurnsCount) hint = "ฮีโร่ที่เหลือหลัง Global Ban (" + availHeroes + " ตัว) ไม่พอสำหรับดราฟ (" + heroTurnsCount + " ตัว)";
+  else if (badSlot !== undefined) hint = "ฮีโร่ที่เหลือสำหรับ " + slotLabel(badSlot) + " (" + availableHeroCountForSlot(badSlot) + " ตัว) ไม่พอสำหรับ Pick 5 ตัว";
   else if (petRoster.size < petTurnsCount) hint = "จำนวนสัตว์เลี้ยง (" + petRoster.size + " ตัว) ไม่พอสำหรับแบนสัตว์เลี้ยง (" + petTurnsCount + " ตัว)";
   else if (isHostTab && seat !== HOST) hint = "กด \"สร้างห้องออนไลน์\" ด้านบนเพื่อรับลิงก์เชิญผู้เล่น";
   else if (seat === HOST && !networkReady) hint = "รอผู้เล่นเข้าห้องครบ 2 ฝั่ง (" + waiting + "/2)";
@@ -1267,7 +1446,8 @@ function render() {
     if (input.value !== playerNames[side]) input.value = playerNames[side];
   }
   $("start").hidden = isPlayer();
-  $("start").disabled = !roster.size || availableHeroCount() < heroTurnsCount || petRoster.size < petTurnsCount ||
+  const insufficientPersonal = roomConfig.playerGlobalBan && (availableHeroCountForSlot(0) < 5 || availableHeroCountForSlot(1) < 5);
+  $("start").disabled = !roster.size || availableHeroCount() < heroTurnsCount || insufficientPersonal || petRoster.size < petTurnsCount ||
     (lobbyMode === "host" && seat !== HOST) || (seat === HOST && !networkReady);
   $("reset").hidden = isPlayer() || !started;
   $("reset").disabled = !started || pending;
@@ -1386,11 +1566,11 @@ function sendState() {
   syncPlayerNames();
   const payload = {
     kind: "state", moves, revision, playerNames,
-    competitors: competitors.map(c => ({ name: c.name, score: c.score })),
+    competitors: competitors.map(c => ({ name: c.name, score: c.score, globalBans: c.globalBans.slice() })),
     sideSlots: sideSlots.slice(), roundNumber, roundWinner,
     started, remaining: timeLeft(),
     matchRemaining: matchTimeLeft(), revealRemaining: revealTimeLeft(), notice: lastStatus,
-    online: online.slice(), running: deadline !== null || (matchDeadline !== null && !current()),
+    online: online.slice(), running: deadline !== null,
     config: { ...roomConfig }
   };
   for (const channel of seatLinks) if (channel?.open) { try { channel.send(payload); } catch { } }
@@ -1402,7 +1582,7 @@ function saveHost() {
   try {
     localStorage.setItem(hostStoreKey, JSON.stringify({
       code: roomCode, tokens, bound, moves, revision, playerNames,
-      competitors: competitors.map(c => ({ name: c.name, score: c.score })),
+      competitors: competitors.map(c => ({ name: c.name, score: c.score, globalBans: c.globalBans.slice() })),
       sideSlots: sideSlots.slice(), roundNumber, roundWinner,
       started, remaining: timeLeft(),
       matchRemaining: matchTimeLeft(), config: { ...roomConfig }
@@ -1423,7 +1603,7 @@ function tick() {
   const isPet = turn.entity === "pet";
   const srcRoster = isPet ? petRoster : roster;
   const used = usedMovesByEntity(turn.entity);
-  const available = [...srcRoster.keys()].filter(id => !used.includes(id) && !choices.includes(id) && (isPet || !isGlobalBanned(id)));
+  const available = [...srcRoster.keys()].filter(id => !used.includes(id) && !choices.includes(id) && !isHeroBannedForTurn(id, turn));
   while (choices.length < turn.count && available.length > 0) {
     const index = Math.floor(Math.random() * available.length);
     choices.push(available.splice(index, 1)[0]);
@@ -1452,7 +1632,8 @@ function startDraft(event) {
   event.preventDefault();
   if (started || isPlayer()) return;
   applyConfig(readConfigInputs());
-  if (availableHeroCount() < heroTurnsCount || petRoster.size < petTurnsCount || (seat === HOST && !networkReady)) {
+  const insufficientPersonal = roomConfig.playerGlobalBan && (availableHeroCountForSlot(0) < 5 || availableHeroCountForSlot(1) < 5);
+  if (availableHeroCount() < heroTurnsCount || insufficientPersonal || petRoster.size < petTurnsCount || (seat === HOST && !networkReady)) {
     render();
     return;
   }
@@ -1641,15 +1822,17 @@ function createRoom(saved) {
   clearReveal();
   const savedConfig = saved && saved.config && typeof saved.config === "object" ? sanitizeConfig(saved.config) : roomConfig;
   const savedPlan = computeDraftPlan(savedConfig);
-  if (saved && codePattern.test(saved.code) && validHistory(saved.moves, savedPlan.turns, savedPlan.turnEnds, savedPlan.config)) {
+  const savedCompetitors = saved ? sanitizeCompetitors(saved.competitors, saved.playerNames) : null;
+  const savedSideSlots = saved && validPermutation(saved.sideSlots) ? saved.sideSlots.slice() : [0, 1];
+  if (saved && codePattern.test(saved.code) && validHistory(saved.moves, savedPlan.turns, savedPlan.turnEnds, savedPlan.config, savedSideSlots, savedCompetitors)) {
     applyConfig(savedConfig);
     const matchingPreset = allPresets().find(p => configsEqual(p.config, roomConfig));
     if (matchingPreset) selectedPresetId = matchingPreset.id;
     roomCode = saved.code;
     tokens = saved.tokens; bound = saved.bound || [null, null];
     moves = saved.moves; revision = (saved.revision || 0) + 1;
-    competitors = sanitizeCompetitors(saved.competitors, saved.playerNames);
-    sideSlots = validPermutation(saved.sideSlots) ? saved.sideSlots.slice() : [0, 1];
+    competitors = savedCompetitors;
+    sideSlots = savedSideSlots;
     roundNumber = Number.isSafeInteger(saved.roundNumber) && saved.roundNumber >= 1 && saved.roundNumber <= 999 ? saved.roundNumber : 1;
     roundWinner = saved.roundWinner === 0 || saved.roundWinner === 1 ? saved.roundWinner : null;
     syncPlayerNames();
@@ -1786,7 +1969,10 @@ function connectPlayer(channel) {
     const nextSideSlots = payload.sideSlots === undefined ? [0, 1] : payload.sideSlots;
     const nextRoundNumber = payload.roundNumber === undefined ? 1 : payload.roundNumber;
     const nextRoundWinner = payload.roundWinner === undefined ? null : payload.roundWinner;
-    if (!validHistory(payload.moves, nextPlan.turns, nextPlan.turnEnds, nextPlan.config) || !Number.isSafeInteger(payload.revision) || payload.revision < 0 ||
+    if (!isValidCompetitorsPayload(nextCompetitors) || !validPermutation(nextSideSlots)) return;
+    const sanitizedNextComp = sanitizeCompetitors(nextCompetitors);
+    if (!validHistory(payload.moves, nextPlan.turns, nextPlan.turnEnds, nextPlan.config, nextSideSlots, sanitizedNextComp) ||
+      !Number.isSafeInteger(payload.revision) || payload.revision < 0 ||
       (networkReady && payload.revision < revision) || typeof payload.started !== "boolean" ||
       (!payload.started && payload.moves.length) || !Number.isFinite(payload.remaining) ||
       payload.remaining < 0 || payload.remaining > maxDur ||
@@ -1794,7 +1980,6 @@ function connectPlayer(channel) {
       !Number.isFinite(delay) || delay < 0 || delay > revealDuration + 500 ||
       !Array.isArray(payload.playerNames) ||
       payload.playerNames.length !== 2 || payload.playerNames.some(name => typeof name !== "string" || name.length > 32) ||
-      !isValidCompetitorsPayload(nextCompetitors) || !validPermutation(nextSideSlots) ||
       !Number.isSafeInteger(nextRoundNumber) || nextRoundNumber < 1 || nextRoundNumber > 999 ||
       (nextRoundWinner !== null && nextRoundWinner !== 0 && nextRoundWinner !== 1) ||
       !Array.isArray(payload.online) || payload.online.length !== 2) return;
@@ -1805,7 +1990,7 @@ function connectPlayer(channel) {
     if (newState || pending) selected = [];
     networkReady = true; pending = false;
     moves = payload.moves; revision = payload.revision;
-    competitors = sanitizeCompetitors(nextCompetitors);
+    competitors = sanitizedNextComp;
     sideSlots = nextSideSlots.slice();
     roundNumber = nextRoundNumber;
     roundWinner = nextRoundWinner;
@@ -1818,7 +2003,7 @@ function connectPlayer(channel) {
     }
     setCountdown(payload.remaining);
     setMatchCountdown(started && !current() && matchMax > 0 ? matchRem : 0);
-    if (payload.running === false) { deadline = null; matchDeadline = null; }   // ผู้ชมหยุดเวลาไว้ (มีคนหลุด)
+    if (payload.running === false) { deadline = null; }   // ผู้ชมหยุดเวลาเทิร์นดราฟไว้ (มีคนหลุด)
     setStatus(typeof payload.notice === "string" ? payload.notice.slice(0, 160) : "");
     render();
   });
@@ -1898,7 +2083,8 @@ function readConfigInputs() {
     pickSeconds: parseRange("pick-seconds", 1, 999, roomConfig.pickSeconds),
     matchSeconds: matchMins * 60 + matchSecs,
     petBan,
-    petBanTiming: $("pet-ban-timing").value === "end" ? "end" : "after-ban2"
+    petBanTiming: $("pet-ban-timing").value === "end" ? "end" : "after-ban2",
+    playerGlobalBan: Boolean($("player-global-ban-enabled")?.checked)
   };
 }
 function syncConfigNumberInputs() {
@@ -2053,6 +2239,11 @@ $("global-ban-clear").onclick = () => {
   sendState();
   render();
 };
+$("player-global-ban-enabled").onchange = () => {
+  if (isPlayer() || started) return;
+  if (!$("player-global-ban-enabled").checked) personalBanPickerSlot = null;
+  updateConfigFromLobby(true);
+};
 for (const btn of document.querySelectorAll(".step-btn")) {
   btn.onclick = () => {
     if (isPlayer() || started) return;
@@ -2163,4 +2354,5 @@ function loadAtlasRoster(isManual = false) {
 }
 loadAtlasRoster(false);
 setInterval(tick, 200);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 render();
