@@ -6,16 +6,16 @@ const actionLabels = { "แบน": "Ban", "เลือก": "Pick" };
 const DEFAULT_PRESET_ID = "sennon-cup";
 const DEFAULT_PRESET_NAME = "เสนนท์ คัพ";
 const DEFAULT_CONFIG = {
-  ban1: 1,
+  ban1: 2,
   ban2: 1,
   banSeconds: 60,
   pickSeconds: 60,
-  matchSeconds: 0,
+  matchSeconds: 300,
   bestOf: 1,
   petBan: 0,
   petBanTiming: "after-ban2",
   playerGlobalBan: false,
-  globalBans: [],
+  globalBans: ["fai"],
   globalBanClasses: [],
   globalBanTiers: []
 };
@@ -215,7 +215,7 @@ function saveCustomPresets() {
   try { localStorage.setItem(presetStoreKey, JSON.stringify(customPresets)); } catch { }
 }
 function allPresets() {
-  return [{ id: DEFAULT_PRESET_ID, name: DEFAULT_PRESET_NAME, builtin: true, config: { ...DEFAULT_CONFIG } }, ...customPresets];
+  return [{ id: DEFAULT_PRESET_ID, name: DEFAULT_PRESET_NAME, builtin: true, config: sanitizeConfig(DEFAULT_CONFIG) }, ...customPresets];
 }
 function arraysEqual(a, b) {
   return a.length === b.length && a.every((v, i) => v === b[i]);
