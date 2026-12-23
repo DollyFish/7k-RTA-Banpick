@@ -21,6 +21,7 @@ const DEFAULT_CONFIG = {
 };
 const presetStoreKey = "7k-rta-presets";
 const revealDuration = 2000;
+const turnPopupDuration = 3000;
 let roomConfig = { ...DEFAULT_CONFIG };
 let phases = [];
 let turnEnds = new Set([0]);
@@ -312,7 +313,7 @@ function availableHeroCountForSlot(slot, cfg = roomConfig, compList = competitor
   return count;
 }
 let deadline = null, pausedTime = 0, matchDeadline = null, matchPausedTime = 0, completionShown = false, heroType = "all";
-let reveal = null;
+let reveal = null, turnPopup = null, announcedTurn = -1;
 let lastStatus = "กำลังโหลดฮีโร่จาก 7K Atlas";
 let atlasFrame, atlasTimer = null;
 
@@ -471,6 +472,19 @@ function panel(side) {
   }
 
   const countMoves = presentedMoves();
+  const activeTurn = turns[countMoves];
+  if (active && !(seat === HOST && started) && activeTurn) {
+    const turnBox = node("div", "panel-turn-timer");
+    turnBox.dataset.side = String(side);
+    const what = activeTurn.entity === "pet" ? "แบนสัตว์เลี้ยง" : actionLabels[activeTurn.action];
+    const seconds = Math.ceil(timeLeft() / 1000);
+    const timeStr = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+    const clockEl = node("strong", "panel-timer-val", deadline === null ? "⏸ " + timeStr : timeStr);
+    clockEl.classList.toggle("urgent", seconds <= 10);
+    clockEl.classList.toggle("paused", deadline === null);
+    turnBox.append(node("span", "panel-turn-label", "กำลัง" + what + " ×" + activeTurn.count), clockEl);
+    team.append(turnBox);
+  }
   const pickedHeroes = teamItems(side, "เลือก", "hero", countMoves);
   team.append(node("p", "count pick-count", "เลือก  " + pickedHeroes.length + " / 5"));
   const pickList = node("ol", "slots pick-slots");
@@ -720,15 +734,34 @@ function updatePool() {
 }
 function renderCountdown() {
   const timer = $("timer");
-  timer.hidden = !started || !current();
+  const badge = $("timer-side-badge");
+  const turn = current();
+  timer.hidden = !started || !turn;
+  const isSpectatorDraft = seat === HOST && started;
+  if (badge) badge.hidden = isSpectatorDraft || timer.hidden;
   if (timer.hidden) return;
   const seconds = Math.ceil(timeLeft() / 1000);
-  const isSpectatorDraft = seat === HOST && started;
   const time = isSpectatorDraft ?
     String(seconds) :
     String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+  const isPaused = !isSpectatorDraft && deadline === null;
   if (timer.textContent !== time) timer.textContent = time;
+  timer.dataset.side = String(turn.side);
   timer.classList.toggle("urgent", seconds <= 10);
+  timer.classList.toggle("paused", isPaused);
+  if (badge && !badge.hidden) {
+    badge.dataset.side = String(turn.side);
+    badge.textContent = isPaused ? "⏸ หยุดเวลา · " + playerName(turn.side) : "⏱ เวลาของ " + playerName(turn.side);
+  }
+  if (!isSpectatorDraft) {
+    const panelClock = document.querySelector(".panel-turn-timer .panel-timer-val");
+    if (panelClock) {
+      const panelText = isPaused ? "⏸ " + time : time;
+      if (panelClock.textContent !== panelText) panelClock.textContent = panelText;
+      panelClock.classList.toggle("urgent", seconds <= 10);
+      panelClock.classList.toggle("paused", isPaused);
+    }
+  }
 }
 function renderBarBans() {
   const isSpectatorDraft = seat === HOST && started;
@@ -835,6 +868,60 @@ function showReveal(duration) {
       clearReveal();
       render();
     }, duration)
+  };
+  popup.hidden = false;
+}
+function clearTurnPopup() {
+  if (!turnPopup) return;
+  clearTimeout(turnPopup.timer);
+  turnPopup = null;
+  const popup = $("turn-popup");
+  if (popup) popup.hidden = true;
+}
+function turnActionSentence(turn) {
+  if (!turn) return "";
+  return turn.entity === "pet" ?
+    "แบนสัตว์เลี้ยง " + turn.count + " ตัว" :
+    actionLabels[turn.action] + "ฮีโร่ " + turn.count + " ตัว";
+}
+function showTurnPopup(turn, moveIndex, duration = turnPopupDuration) {
+  const popup = $("turn-popup");
+  if (!popup || !turn) return;
+  clearTurnPopup();
+  const mySide = playerSide();
+  const phaseName = phases[turn.phase]?.[0] || "";
+  const actionText = turnActionSentence(turn);
+  const turnSecs = Math.round(durationForTurn(turn) / 1000);
+  popup.dataset.side = String(turn.side);
+  popup.style.setProperty("--turn-popup-time", duration + "ms");
+  $("turn-popup-phase").textContent = (phaseName ? phaseName + " · " : "") + "เทิร์น " + (moveIndex + 1) + " / " + turns.length;
+  $("turn-popup-title").textContent = isPlayer() ?
+    (mySide === turn.side ? "ตาของคุณแล้ว!" : "ตาของ " + playerName(turn.side)) :
+    "ถึงคิว " + playerName(turn.side);
+  $("turn-popup-action").textContent = sides[turn.side] + " ต้อง" + actionText + " (เวลา " + turnSecs + " วิ)";
+
+  const sidesBox = $("turn-popup-sides");
+  sidesBox.replaceChildren(...[0, 1].map(s => {
+    const isActive = s === turn.side;
+    const isMe = mySide === s;
+    const box = node("div", "turn-side-box" + (isActive ? " active" : ""));
+    box.dataset.side = String(s);
+    const top = node("div", "turn-side-top");
+    top.append(node("span", "turn-side-tag", sides[s] + (isMe ? " (คุณ)" : "")));
+    const nameEl = node("strong", "turn-side-name", playerName(s));
+    const taskEl = node("span", "turn-side-task", isActive ? "ต้อง" + actionText : "รออีกฝั่งดำเนินการ");
+    box.append(top, nameEl, taskEl);
+    return box;
+  }));
+
+  $("turn-popup-hint").textContent = (isPlayer() && mySide !== turn.side) ?
+    "กรุณารอ " + playerName(turn.side) + " เลือกตัวละคร (แตะที่กล่องเพื่อปิด)" :
+    "เลือกตัวละครจากคลังด้านล่างแล้วกดยืนยัน (เลือกหรือแตะเพื่อปิดทันที)";
+
+  turnPopup = {
+    turnIndex: moveIndex,
+    endsAt: performance.now() + duration,
+    timer: setTimeout(() => { clearTurnPopup(); }, duration)
   };
   popup.hidden = false;
 }
@@ -1482,6 +1569,13 @@ function render() {
   panel(0); panel(1); updatePool(); renderSelection(); renderCountdown(); renderBarBans();
   if (hideCenterPool) renderSpectatorLive();
   $("status").textContent = lastStatus;
+  if (!started || !turn || reveal || isSpectatorDraft || (isPlayer() && !networkReady)) {
+    announcedTurn = -1;
+    clearTurnPopup();
+  } else if (announcedTurn !== moveCount) {
+    announcedTurn = moveCount;
+    showTurnPopup(turn, moveCount);
+  }
   if (!turn && !completionShown) {
     completionShown = true;
     showMatch();
@@ -1593,6 +1687,9 @@ function tick() {
   if (reveal && revealTimeLeft() === 0) {
     clearReveal();
     render();
+  }
+  if (turnPopup && performance.now() >= turnPopup.endsAt) {
+    clearTurnPopup();
   }
   renderCountdown();
   renderMatchCountdown();
@@ -2021,6 +2118,7 @@ function handlePoolClick(event) {
   const id = event.target.closest("button[data-id]")?.dataset.id;
   const turn = current();
   if (!id || !mayAct() || !validSelection([id], turn, false)) return;
+  clearTurnPopup();
   if (selected.includes(id)) selected = selected.filter(choice => choice !== id);
   else if (turn.count === 1) selected = [id];
   else if (selected.length < turn.count) selected = [...selected, id];
@@ -2268,6 +2366,8 @@ $("show-match").onclick = showMatch;
 $("match-up").addEventListener("close", () => {
   if (!current()) $("show-match").focus();
 });
+const turnPopupPanel = document.querySelector("#turn-popup .turn-popup-panel");
+if (turnPopupPanel) turnPopupPanel.onclick = clearTurnPopup;
 $("confirm").onclick = confirmMove;
 $("reset").onclick = resetDraft;
 $("create").onclick = () => createRoom(null);

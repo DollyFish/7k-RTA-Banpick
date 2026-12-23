@@ -262,7 +262,43 @@ footer {
 }
 
 .team.active {
-  border-color: var(--side)
+  border-color: var(--side);
+  box-shadow: 0 0 22px -6px color-mix(in srgb, var(--side) 55%, transparent)
+}
+
+.panel-turn-timer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1.5px solid var(--side);
+  background: color-mix(in srgb, var(--side) 18%, #0f1624);
+  box-shadow: 0 0 14px -4px color-mix(in srgb, var(--side) 50%, transparent)
+}
+
+.panel-turn-label {
+  font-size: .78rem;
+  font-weight: 800;
+  color: var(--text)
+}
+
+.panel-timer-val {
+  font-size: 1.12rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--gold)
+}
+
+.panel-timer-val.urgent {
+  color: var(--red)
+}
+
+.panel-timer-val.paused {
+  color: var(--muted)
 }
 
 .team h2 {
@@ -1414,23 +1450,54 @@ footer a {
 .turn-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0
 }
 
-#timer {
-  /* border: 1px solid var(--edge); */
-  border-radius: 6px;
-  padding: 3px 10px;
-  min-width: 68px;
-  text-align: center;
+.timer-side-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--side, var(--edge));
+  background: color-mix(in srgb, var(--side, var(--gold)) 16%, #101722);
+  color: var(--text);
+  font-size: .8rem;
   font-weight: 800;
+  white-space: nowrap
+}
+
+body:not(.spectator-draft) #timer {
+  border: 2px solid var(--side, var(--gold));
+  border-radius: 10px;
+  padding: 5px 14px;
+  min-width: 92px;
+  background: color-mix(in srgb, var(--side, var(--gold)) 18%, #0e1420);
+  box-shadow: 0 0 18px -4px color-mix(in srgb, var(--side, var(--gold)) 45%, transparent);
+  color: #fff;
+  text-align: center;
+  font-size: clamp(1.35rem, 2.7vw, 1.85rem);
+  font-weight: 900;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums
 }
 
-#timer.urgent {
-  color: var(--red);
-  border-color: var(--red)
+body:not(.spectator-draft) #timer.urgent {
+  color: #fff;
+  background: rgba(255, 89, 103, 0.24);
+  border-color: var(--red);
+  box-shadow: 0 0 20px rgba(255, 89, 103, 0.45)
+}
+
+body:not(.spectator-draft) #timer.paused {
+  opacity: .75;
+  border-style: dashed
+}
+
+body.spectator-draft #timer-side-badge {
+  display: none !important
 }
 
 .type-filters {
@@ -1709,6 +1776,159 @@ footer a {
     48%,
     100% {
       clip-path: inset(0)
+    }
+  }
+}
+
+#turn-popup {
+  position: fixed;
+  z-index: 4;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 11, 19, 0.56);
+  pointer-events: none
+}
+
+.turn-popup-panel {
+  pointer-events: auto;
+  cursor: pointer;
+  width: min(560px, 100%);
+  padding: clamp(16px, 3vw, 24px);
+  border-radius: 16px;
+  border: 2px solid var(--side, var(--gold));
+  background: radial-gradient(ellipse at top, color-mix(in srgb, var(--side, var(--gold)) 24%, #101620), #101620 75%);
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.82), 0 0 34px -8px var(--side, var(--gold));
+  text-align: center;
+  display: grid;
+  gap: 10px
+}
+
+.turn-popup-phase {
+  justify-self: center;
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(241, 203, 132, 0.4);
+  background: rgba(241, 203, 132, 0.12);
+  color: var(--gold);
+  font-size: .8rem;
+  font-weight: 800
+}
+
+#turn-popup-title {
+  margin: 0;
+  font-size: clamp(1.25rem, 3.6vw, 1.85rem);
+  font-weight: 900;
+  color: var(--side, var(--gold))
+}
+
+.turn-popup-action {
+  margin: 0;
+  font-size: clamp(.95rem, 2.2vw, 1.12rem);
+  font-weight: 800;
+  color: #fff
+}
+
+.turn-popup-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 2px
+}
+
+.turn-side-box {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: rgba(16, 22, 34, 0.82);
+  opacity: .65;
+  text-align: left
+}
+
+.turn-side-box.active {
+  opacity: 1;
+  border: 1.5px solid var(--side);
+  background: color-mix(in srgb, var(--side) 20%, #101620);
+  box-shadow: 0 0 18px -6px var(--side)
+}
+
+.turn-side-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px
+}
+
+.turn-side-tag {
+  font-size: .74rem;
+  font-weight: 800;
+  color: var(--side)
+}
+
+.turn-side-name {
+  font-size: .95rem;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
+}
+
+.turn-side-task {
+  font-size: .84rem;
+  font-weight: 750;
+  color: var(--muted)
+}
+
+.turn-side-box.active .turn-side-task {
+  color: var(--gold)
+}
+
+.turn-popup-hint {
+  margin: 2px 0 0;
+  font-size: .78rem;
+  color: var(--muted)
+}
+
+@media(prefers-reduced-motion:no-preference) {
+  #turn-popup {
+    animation: turn-popup-fade var(--turn-popup-time, 2200ms) ease both
+  }
+
+  .turn-popup-panel {
+    animation: turn-popup-card var(--turn-popup-time, 2200ms) ease both
+  }
+
+  @keyframes turn-popup-fade {
+
+    0%,
+    100% {
+      opacity: 0
+    }
+
+    12%,
+    84% {
+      opacity: 1
+    }
+  }
+
+  @keyframes turn-popup-card {
+    0% {
+      opacity: 0;
+      transform: translateY(-10px) scale(.94)
+    }
+
+    14%,
+    84% {
+      opacity: 1;
+      transform: translateY(0) scale(1)
+    }
+
+    100% {
+      opacity: 0;
+      transform: scale(.96)
     }
   }
 }
@@ -2120,6 +2340,32 @@ footer a {
 
   .team-head span {
     font-size: .66rem
+  }
+
+  .bar {
+    flex-wrap: wrap;
+    gap: 6px
+  }
+
+  .turn-controls {
+    width: 100%;
+    justify-content: space-between
+  }
+
+  .panel-turn-timer {
+    padding: 4px 7px
+  }
+
+  .panel-turn-label {
+    font-size: .7rem
+  }
+
+  .panel-timer-val {
+    font-size: .95rem
+  }
+
+  .turn-popup-sides {
+    grid-template-columns: 1fr
   }
 
   .count {
@@ -3153,7 +3399,9 @@ body.spectator-draft #reset:hover:enabled {
   .spectator-live-dot,
   .spectator-card.hero-active,
   .spectator-card.waiting-slot,
-  .spectator-waiting-pulse {
+  .spectator-waiting-pulse,
+  #turn-popup,
+  .turn-popup-panel {
     animation: none !important
   }
 }

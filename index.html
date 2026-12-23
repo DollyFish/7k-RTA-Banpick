@@ -286,6 +286,7 @@
       </div>
       <div class="turn-controls">
         <span id="step"></span>
+        <span id="timer-side-badge" class="timer-side-badge" hidden></span>
         <span id="timer" role="timer" aria-label="เวลาเหลือ" hidden>01:00</span>
         <button id="show-match" type="button" hidden>ดู Match Up</button>
       </div>
@@ -323,6 +324,15 @@
     <div class="reveal-panel">
       <h2 id="reveal-title"></h2>
       <ul id="reveal-heroes" class="reveal-heroes"></ul>
+    </div>
+  </div>
+  <div id="turn-popup" role="status" aria-live="polite" hidden>
+    <div class="turn-popup-panel">
+      <div id="turn-popup-phase" class="turn-popup-phase"></div>
+      <h2 id="turn-popup-title"></h2>
+      <p id="turn-popup-action" class="turn-popup-action"></p>
+      <div id="turn-popup-sides" class="turn-popup-sides"></div>
+      <p id="turn-popup-hint" class="turn-popup-hint"></p>
     </div>
   </div>
   <dialog id="match-up" aria-labelledby="match-title">
