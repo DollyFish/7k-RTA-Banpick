@@ -55,10 +55,11 @@ The user-facing UI text is **Thai**. Keep all new UI strings in Thai and match t
 
 ### Hero & Pet roster
 - Loaded at runtime from **7K Atlas** inside a sandboxed hidden iframe (`loadAtlasRoster(isManual)` with cache-busting `?t=` query):
-  - Heroes: `https://7katlas.com/COMBINE/codex_lite_heroes.js` (`HEROES`) → `putRoster(items, petItems)`.
+  - Heroes: `https://7katlas.com/COMBINE/codex_lite_heroes.js` (`HEROES`) → `putRoster(items, petItems, typeIcons)`.
   - Pets: `https://7katlas.com/COMBINE/pets-L.js` (`PETS_L`) and `https://7katlas.com/COMBINE/pets-R.js` (`PETS_R`) → `putPetRoster(petItems)`.
-- `putRoster` / `putPetRoster` filters out `unreleased`, validates fields, sorts by rarity (`L++`, `L+`, `L`, `R`), assigns hero type (with `atlasFallbackTypes`), and builds pool buttons.
-- Images must stay restricted to `https://7katlas.com/images/heroes/` (heroes) and `https://7katlas.com/images/pets/` (pets).
+  - Role & frame metadata: `https://7katlas.com/hero-panel.js` (`HeroPanel.TYPE_ICON_FILE` mapped to `https://7katlas.com/images/classification/`, plus `HeroPanel.rarityBadgePath(tier)` mapped to `https://7katlas.com/images/heroes/frame/` for pool card top-right rarity frames; `#draft-reveal` and `#match-up` omit frames/type icons).
+- `putRoster` / `putPetRoster` filters out `unreleased`, validates fields, sorts by rarity (`L++`, `L+`, `L`, `R`), assigns hero type (with `atlasFallbackTypes`), refreshes `#hero-types`, and builds pool buttons.
+- Images must stay restricted to `https://7katlas.com/images/heroes/` (heroes & `frame/` rarity overlays), `https://7katlas.com/images/pets/` (pets), and `https://7katlas.com/images/classification/` (hero type icons).
 - Players auto-join **after** rosters load (`putRoster` calls `joinRoom()`), because state/history validation needs `roster` and `petRoster`.
 
 ### Networking (PeerJS / WebRTC, public broker `0.peerjs.com`)

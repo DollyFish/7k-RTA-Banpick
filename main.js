@@ -137,8 +137,24 @@ const heroTypes = {
   magic: ["เวท", "✦", "Magic"],
   defense: ["ป้องกัน", "⬟", "Defense"],
   support: ["สนับสนุน", "✚", "Support"],
-  universal: ["สมดุล", "✧", "Universal"]
+  universal: ["สมดุล", "✧", "Universal"],
+  chaos: ["เคออส", "❖", "Chaos"]
 };
+const atlasClassificationPrefix = "https://7katlas.com/images/classification/";
+const defaultTypeIcons = {
+  attack: atlasClassificationPrefix + "RoleIcon_Type01_Attack.webp",
+  magic: atlasClassificationPrefix + "RoleIcon_Type02_Magic.webp",
+  defense: atlasClassificationPrefix + "RoleIcon_Type03_Defense.webp",
+  support: atlasClassificationPrefix + "RoleIcon_Type04_Support.webp",
+  universal: atlasClassificationPrefix + "RoleIcon_Type05_Universal.webp"
+};
+let heroTypeIcons = { ...defaultTypeIcons };
+const atlasFramePrefix = "https://7katlas.com/images/heroes/frame/";
+const defaultRarityFrames = {
+  "L++": atlasFramePrefix + "Atl_UI-List_SPBG03.webp",
+  "L+": atlasFramePrefix + "Atl_UI-List_SPBG01.webp"
+};
+let heroRarityFrames = { ...defaultRarityFrames };
 // Codex type names for roster entries that lack a usable type field.
 const atlasFallbackTypes = new Map(Object.entries({
   attack: [
@@ -167,7 +183,8 @@ const atlasFallbackTypes = new Map(Object.entries({
     "Ace", "Aris", "Asura", "Bai Jiao", "Chancellor", "Eileene", "Elysia", "Gelidus",
     "Giyu Tomioka", "Guan Yu", "Jave", "Judas", "Karma", "Kris", "Lania", "Mist",
     "Nia", "Pallanus", "Rachel", "Sieg", "Spike", "Sun Wukong", "Trude", "Victoria"
-  ]
+  ],
+  chaos: []
 }).flatMap(([type, names]) => names.map(name => [name, type])));
 const rarity = ["L++", "L+", "L", "R"];
 applyConfig(DEFAULT_CONFIG);
@@ -559,6 +576,50 @@ function portraitOf(hero, loading = "lazy") {
   portrait.append(image);
   return portrait;
 }
+function typeIconNode(type, extraClass = "type-symbol", loading = "lazy") {
+  const [, symbol] = heroTypes[type] || ["", ""];
+  const url = heroTypeIcons[type];
+  if (typeof url === "string" && url.startsWith(atlasClassificationPrefix)) {
+    const img = document.createElement("img");
+    img.className = extraClass + " type-icon-img";
+    img.src = url;
+    img.alt = "";
+    img.loading = loading;
+    img.decoding = "async";
+    img.setAttribute("aria-hidden", "true");
+    img.onerror = () => {
+      img.onerror = null;
+      if (symbol) {
+        const fb = node("span", extraClass, symbol);
+        fb.setAttribute("aria-hidden", "true");
+        img.replaceWith(fb);
+      } else img.remove();
+    };
+    return img;
+  }
+  if (!symbol) return null;
+  const span = node("span", extraClass, symbol);
+  span.setAttribute("aria-hidden", "true");
+  return span;
+}
+function rarityFrameNode(tier) {
+  const url = heroRarityFrames[tier];
+  if (typeof url === "string" && url.startsWith(atlasFramePrefix)) {
+    const img = document.createElement("img");
+    img.className = "rarity-frame";
+    img.src = url;
+    img.alt = tier;
+    img.title = tier;
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.onerror = () => {
+      img.onerror = null;
+      img.replaceWith(node("small", "tier", tier));
+    };
+    return img;
+  }
+  return null;
+}
 function buildTeamHeading(tag, side) {
   const heading = node(tag, "team-title");
   if (roomConfig.bestOf > 1) {
@@ -738,9 +799,12 @@ function renderSpectatorLive() {
       meta.append(tierBadge);
 
       if (!isPetTurn && item.type && item.type !== "all") {
-        const [typeLabel, typeSymbol] = heroTypes[item.type] || ["", ""];
-        const typeBadge = node("span", "spectator-type-badge", (typeSymbol ? typeSymbol + " " : "") + typeLabel);
+        const [typeLabel] = heroTypes[item.type] || [""];
+        const typeBadge = node("span", "spectator-type-badge");
         typeBadge.dataset.type = item.type;
+        const tIcon = typeIconNode(item.type, "type-symbol", "eager");
+        if (tIcon) typeBadge.append(tIcon);
+        typeBadge.append(node("span", "", typeLabel));
         meta.append(typeBadge);
       } else if (isPetTurn) {
         const petBadge = node("span", "spectator-type-badge", "🐾 สัตว์เลี้ยง");
@@ -1227,13 +1291,14 @@ function renderGlobalBanControls() {
   const classWrap = $("global-ban-classes");
   classWrap.replaceChildren(...Object.entries(heroTypes)
     .filter(([type]) => type !== "all")
-    .map(([type, [label, symbol]]) => {
+    .map(([type, [label]]) => {
       const on = roomConfig.globalBanClasses.includes(type);
       const btn = node("button", "gb-chip" + (on ? " active" : ""));
       btn.type = "button";
       btn.dataset.type = type;
       btn.setAttribute("aria-pressed", String(on));
-      if (symbol) btn.append(node("span", "type-symbol", symbol), " ");
+      const tIcon = typeIconNode(type, "type-symbol");
+      if (tIcon) btn.append(tIcon, " ");
       btn.append(node("span", "", label));
       btn.onclick = () => {
         if (isPlayer() || started) return;
@@ -1735,7 +1800,29 @@ function putPetRoster(petItems) {
     return card;
   }));
 }
-function putRoster(items, petItems = []) {
+function putRoster(items, petItems = [], typeIcons = null, rarityFrames = null) {
+  if (typeIcons && typeof typeIcons === "object") {
+    const merged = { ...defaultTypeIcons };
+    for (const [key, url] of Object.entries(typeIcons)) {
+      const norm = typeof key === "string" ? key.trim().toLowerCase() : "";
+      if (norm && norm !== "all" && Object.hasOwn(heroTypes, norm) &&
+        typeof url === "string" && url.startsWith(atlasClassificationPrefix)) {
+        merged[norm] = url;
+      }
+    }
+    heroTypeIcons = merged;
+  }
+  if (rarityFrames && typeof rarityFrames === "object") {
+    const mergedFrames = { ...defaultRarityFrames };
+    for (const tierKey of rarity) {
+      const url = rarityFrames[tierKey];
+      if (url === null) delete mergedFrames[tierKey];
+      else if (typeof url === "string" && url.startsWith(atlasFramePrefix)) {
+        mergedFrames[tierKey] = url;
+      }
+    }
+    heroRarityFrames = mergedFrames;
+  }
   const usable = items.filter(h => h && typeof h.id === "string" && typeof h.name === "string" &&
     typeof h.en === "string" && rarity.includes(h.tier) && typeof h.image === "string" &&
     (h.image === "" || h.image.startsWith("https://7katlas.com/images/heroes/")));
@@ -1745,20 +1832,21 @@ function putRoster(items, petItems = []) {
       h.type : atlasFallbackTypes.get(h.en) ?? "all";
     return [h.id, { ...h, type }];
   }));
+  renderTypeFilters();
   $("pool").replaceChildren(...[...roster.values()].map(hero => {
     const card = node("button", "card");
     card.type = "button";
     card.dataset.id = hero.id;
     card.dataset.tier = hero.tier;
-    const [label, symbol] = heroTypes[hero.type];
+    const [label] = heroTypes[hero.type];
     card.dataset.type = hero.type;
-    card.title = [hero.en, hero.type === "all" ? "" : label].filter(Boolean).join(" · ");
-    card.append(portraitOf(hero), node("small", "tier", hero.tier), node("span", "hero", hero.name));
-    if (symbol) {
-      const icon = node("small", "type-symbol", symbol);
-      icon.setAttribute("aria-hidden", "true");
-      card.append(icon);
-    }
+    card.title = [hero.en, hero.tier, hero.type === "all" ? "" : label].filter(Boolean).join(" · ");
+    card.append(portraitOf(hero));
+    const frameEl = rarityFrameNode(hero.tier);
+    if (frameEl) card.append(frameEl);
+    card.append(node("span", "hero", hero.name));
+    const tIcon = typeIconNode(hero.type, "type-symbol");
+    if (tIcon) card.append(tIcon);
     card.append(node("small", "tag"));
     return card;
   }));
@@ -2428,27 +2516,29 @@ function handlePoolClick(event) {
 }
 $("pool").onclick = handlePoolClick;
 $("pet-pool").onclick = handlePoolClick;
-$("hero-types").replaceChildren(...Object.entries(heroTypes).map(([type, [label, symbol, english]]) => {
-  const button = node("button", "type-filter");
-  button.type = "button";
-  button.dataset.type = type;
-  button.title = english || label;
-  button.setAttribute("aria-pressed", String(type === heroType));
-  if (symbol) {
-    const icon = node("span", "type-symbol", symbol);
-    icon.setAttribute("aria-hidden", "true");
-    button.append(icon);
-  }
-  button.append(node("span", "", label));
-  button.onclick = () => {
-    heroType = type;
-    for (const filter of $("hero-types").children) {
-      filter.setAttribute("aria-pressed", String(filter.dataset.type === type));
-    }
-    updatePool();
-  };
-  return button;
-}));
+function renderTypeFilters() {
+  const wrap = $("hero-types");
+  if (!wrap) return;
+  wrap.replaceChildren(...Object.entries(heroTypes).map(([type, [label, , english]]) => {
+    const button = node("button", "type-filter");
+    button.type = "button";
+    button.dataset.type = type;
+    button.title = english || label;
+    button.setAttribute("aria-pressed", String(type === heroType));
+    const tIcon = typeIconNode(type, "type-symbol");
+    if (tIcon) button.append(tIcon);
+    button.append(node("span", "", label));
+    button.onclick = () => {
+      heroType = type;
+      for (const filter of $("hero-types").children) {
+        filter.setAttribute("aria-pressed", String(filter.dataset.type === type));
+      }
+      updatePool();
+    };
+    return button;
+  }));
+}
+renderTypeFilters();
 for (const [side, id] of ["blue-name", "red-name"].entries()) {
   $(id).oninput = event => {
     if (isPlayer() || started) return;
@@ -2720,7 +2810,9 @@ function acceptAtlas(event) {
   if (atlasFrame) { atlasFrame.remove(); atlasFrame = null; }
   putRoster(
     Array.isArray(event.data.items) ? event.data.items : [],
-    Array.isArray(event.data.pets) ? event.data.pets : []
+    Array.isArray(event.data.pets) ? event.data.pets : [],
+    event.data.typeIcons && typeof event.data.typeIcons === "object" ? event.data.typeIcons : null,
+    event.data.rarityFrames && typeof event.data.rarityFrames === "object" ? event.data.rarityFrames : null
   );
 }
 window.addEventListener("message", acceptAtlas);
@@ -2742,7 +2834,8 @@ function loadAtlasRoster(isManual = false) {
   const cacheBust = Date.now();
   atlasFrame.srcdoc = '<script src="https://7katlas.com/COMBINE/codex_lite_heroes.js?t=' + cacheBust + '"><\/script>' +
     '<script src="https://7katlas.com/COMBINE/pets-L.js?t=' + cacheBust + '"><\/script>' +
-    '<script src="https://7katlas.com/COMBINE/pets-R.js?t=' + cacheBust + '"><\/script><script>' +
+    '<script src="https://7katlas.com/COMBINE/pets-R.js?t=' + cacheBust + '"><\/script>' +
+    '<script src="https://7katlas.com/hero-panel.js?t=' + cacheBust + '"><\/script><script>' +
     'const items = typeof HEROES === "undefined" ? [] : HEROES.filter(h => h.status !== "unreleased").map(h => {' +
     'const p=h.portraits||{}, src=p.awk||p.s6||p.s5||p.s4||p.s3;' +
     'const type = typeof h.type === "string" ? h.type.trim().toLowerCase() : "";' +
@@ -2752,7 +2845,21 @@ function loadAtlasRoster(isManual = false) {
     'const pets = rawPets.filter(p => p.status !== "unreleased").map(p => ({' +
     'id:p.id,name:p.name_th||p.name,en:p.name,tier:p.rarity,image:p.icon ? new URL(p.icon,"https://7katlas.com/").href : ""' +
     '}));' +
-    'parent.postMessage({kind:"7k-atlas-rta",items,pets},"*");<\/script>';
+    'const typeIcons = {};' +
+    'const iconFiles = typeof HeroPanel !== "undefined" && HeroPanel?.TYPE_ICON_FILE;' +
+    'if (iconFiles && typeof iconFiles === "object") {' +
+    'for (const [k, file] of Object.entries(iconFiles)) {' +
+    'if (typeof file === "string" && file) typeIcons[k.trim().toLowerCase()] = new URL("images/classification/" + file, "https://7katlas.com/").href;' +
+    '}' +
+    '}' +
+    'const rarityFrames = {};' +
+    'if (typeof HeroPanel !== "undefined" && typeof HeroPanel?.rarityBadgePath === "function") {' +
+    'for (const t of ["L++", "L+", "L", "R"]) {' +
+    'const rel = HeroPanel.rarityBadgePath(t);' +
+    'rarityFrames[t] = typeof rel === "string" && rel ? new URL(rel, "https://7katlas.com/").href : null;' +
+    '}' +
+    '}' +
+    'parent.postMessage({kind:"7k-atlas-rta",items,pets,typeIcons,rarityFrames},"*");<\/script>';
   atlasTimer = setTimeout(() => {
     if (refreshBtn) refreshBtn.disabled = started;
     if (!roster.size) setStatus("โหลดคลังฮีโร่นานกว่าปกติ ตรวจอินเทอร์เน็ตแล้วลองรีเฟรช");
