@@ -39,6 +39,30 @@
           <span id="room-code" hidden></span>
           <button id="leave" type="button" hidden>ปิดห้อง</button>
         </div>
+        <div id="host-id-box" class="host-id-box" hidden>
+          <div class="host-id-head">
+            <span class="host-id-title">🔒 ID เจ้าของห้อง (สำหรับกลับเข้าห้องด้วย ID ของตัวเอง)</span>
+            <div class="host-id-actions">
+              <button id="host-id-toggle" type="button" class="mini-btn">แสดง ID</button>
+              <button id="host-id-copy" type="button" class="mini-btn gold">คัดลอก ID ห้อง</button>
+            </div>
+          </div>
+          <code id="host-id-value" class="host-id-value">••••••••••••••••</code>
+          <p class="host-id-warn">เก็บ ID นี้ไว้กู้คืน/กลับเข้าห้องของคุณเอง ห้ามส่งให้ผู้อื่น (ผู้เล่นให้ส่งเฉพาะลิงก์เชิญด้านล่าง)</p>
+        </div>
+        <div id="host-join-box" class="host-join-box" hidden>
+          <label for="host-id-input" class="host-join-label">กลับเข้าห้องด้วย ID ของตัวเอง</label>
+          <div class="host-join-row">
+            <input id="host-id-input" type="text" placeholder="วาง ID เจ้าของห้อง หรือรหัสห้องที่บันทึกไว้…" autocomplete="off" spellcheck="false">
+            <button id="host-id-btn" type="button">เข้าห้อง</button>
+          </div>
+        </div>
+        <div id="saved-rooms-box" class="saved-rooms-box" hidden>
+          <div class="saved-rooms-head">
+            <span class="saved-rooms-title">ID ห้องที่บันทึกไว้ในเครื่องนี้</span>
+          </div>
+          <div id="saved-rooms-list" class="saved-rooms-list"></div>
+        </div>
         <div id="invites" class="invites" hidden>
           <div class="invite" data-side="0"><span class="invite-label">ลิงก์ผู้เล่นฝั่งน้ำเงิน</span><span
               class="invite-state"></span><button type="button" class="copy-link">คัดลอกลิงก์</button><button
@@ -61,15 +85,7 @@
         </div>
         <div class="preset-controls">
           <select id="preset-select" aria-label="เลือก Preset กติกา"></select>
-          <button id="preset-new-btn" type="button">+ สร้าง Preset</button>
-          <button id="preset-update-btn" type="button" hidden>บันทึกทับ</button>
-          <button id="preset-delete-btn" type="button" hidden>ลบ Preset</button>
-        </div>
-        <div id="preset-create-row" class="preset-create-row" hidden>
-          <input id="preset-name-input" type="text" maxlength="32" placeholder="กรอกชื่อ Preset ใหม่…"
-            autocomplete="off">
-          <button id="preset-save-btn" type="button" class="gold">บันทึก Preset</button>
-          <button id="preset-cancel-btn" type="button">ยกเลิก</button>
+          <button id="preset-reset-btn" type="button" hidden>คืนค่าเริ่มต้น</button>
         </div>
       </div>
       <form class="setup" id="setup" aria-label="ตั้งค่าห้องและรายชื่อผู้เล่น">

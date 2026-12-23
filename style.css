@@ -654,11 +654,125 @@ footer a {
   padding: 12px;
   border: 1px solid var(--edge);
   border-radius: 10px;
-  background: #101722
+  background: #101722;
+  display: grid;
+  gap: 10px
 }
 
 .spectator-room-box .lobby {
   margin: 0
+}
+
+.host-id-box,
+.host-join-box,
+.saved-rooms-box {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: #0d131d
+}
+
+.host-id-box {
+  border-color: rgba(241, 203, 132, 0.35);
+  background: rgba(241, 203, 132, 0.05)
+}
+
+.host-id-head,
+.saved-rooms-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px
+}
+
+.host-id-title,
+.saved-rooms-title,
+.host-join-label {
+  font-size: .82rem;
+  font-weight: 800;
+  color: var(--gold)
+}
+
+.host-id-actions,
+.saved-room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px
+}
+
+.host-id-value {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #090d14;
+  border: 1px solid var(--edge);
+  color: var(--text);
+  font-size: .78rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+  user-select: all
+}
+
+.host-id-warn {
+  margin: 0;
+  font-size: .76rem;
+  color: #ffb4ba
+}
+
+.host-join-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px
+}
+
+.host-join-row input {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: .84rem
+}
+
+.saved-rooms-list {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto
+}
+
+.saved-room-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+  background: #131b29
+}
+
+.saved-room-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0
+}
+
+.saved-room-code {
+  font-size: .82rem;
+  color: var(--gold);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace
+}
+
+.saved-room-meta {
+  font-size: .76rem;
+  color: var(--muted)
+}
+
+.saved-room-del:hover:enabled {
+  border-color: #ff707b;
+  color: #ff9da4
 }
 
 .resume-hint {
@@ -725,24 +839,6 @@ footer a {
 .preset-controls select {
   flex: 1 1 200px;
   min-width: 0
-}
-
-.preset-create-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 4px
-}
-
-.preset-create-row input {
-  flex: 1 1 200px;
-  min-width: 0
-}
-
-#preset-delete-btn:hover:enabled {
-  border-color: #ff707b;
-  color: #ff9da4
 }
 
 .setup {

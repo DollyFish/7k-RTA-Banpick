@@ -174,8 +174,10 @@ applyConfig(DEFAULT_CONFIG);
 const roomPrefix = "7k-rta-";
 const codePattern = /^[A-F0-9]{16}$/;
 const HOST = 2;              // seat: -1 เล่นเครื่องเดียว · 0 น้ำเงิน · 1 แดง · 2 ผู้ชม/เจ้าของห้อง
-const joinPattern = /^#join=([A-F0-9]{16})\.([01])\.([a-z0-9]{16,40})$/;
+const joinPattern = /^#join=([A-F0-9]{16})\.([01])\.([a-z0-9]{16,40})(?:\.([A-Za-z0-9_-]{40,120}))?$/;
+const hostIdPattern = /^([A-F0-9]{16})\.([a-z0-9]{16,40})(?:\.([A-Za-z0-9_-]{40,46})\.([A-Za-z0-9_-]{40,46})\.([A-Za-z0-9_-]{40,46}))?$/i;
 const hostStoreKey = "7k-rta-host-room";
+const hostRoomsStoreKey = "7k-rta-host-rooms";
 const peerOptions = { host: "0.peerjs.com", port: 443, secure: true };
 let roster = new Map(), petRoster = new Map(), moves = [], selected = [], remoteSelected = [[], []];
 let playerNames = ["", ""], started = false, revision = 0, seat = -1;
@@ -185,7 +187,9 @@ let roundNumber = 1;
 let roundWinner = null;
 let peer = null, link = null, networkReady = false, pending = false, clock;
 // ผู้ชม (host)
-let roomCode = "", tokens = ["", ""], bound = [null, null], seatLinks = [null, null], peerOpen = false, hostRetry = 0;
+let roomCode = "", hostKey = "", hostPrivKey = null, hostPrivJwk = null, hostPubB64 = "";
+let tokens = ["", ""], bound = [null, null], seatLinks = [null, null], peerOpen = false, hostRetry = 0, roomIsNew = false;
+let hostIdRevealed = false;
 // ผู้เล่น (player)
 let online = [false, false], joinInfo = null, stopped = false, retryTimer = null;
 const cid = (() => {
@@ -197,6 +201,124 @@ const cid = (() => {
 })();
 function randomToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(20)), b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+}
+function sha256Hex(str) {
+  const bytes = new TextEncoder().encode(str);
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+  const W = new Uint32Array(64);
+  const rotr = (n, x) => (x >>> n) | (x << (32 - n));
+  for (let i = 0; i < paddedLen; i += 64) {
+    for (let t = 0; t < 16; t++) W[t] = view.getUint32(i + t * 4, false);
+    for (let t = 16; t < 64; t++) {
+      const s0 = rotr(7, W[t - 15]) ^ rotr(18, W[t - 15]) ^ (W[t - 15] >>> 3);
+      const s1 = rotr(17, W[t - 2]) ^ rotr(19, W[t - 2]) ^ (W[t - 2] >>> 10);
+      W[t] = (W[t - 16] + s0 + W[t - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let t = 0; t < 64; t++) {
+      const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[t] + W[t]) >>> 0;
+      const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map(n => n.toString(16).padStart(8, "0")).join("");
+}
+function b64uEncode(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let bin = "";
+  for (const b of arr) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64uDecode(str) {
+  const norm = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
+  const bin = atob(norm);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function deriveSlotToken(code, key, slot) {
+  return sha256Hex("7k-rta:slot:" + slot + ":" + code + ":" + key).slice(0, 24);
+}
+async function ensureHostIdentity(savedPrivJwk = null) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    hostPrivKey = null; hostPrivJwk = null;
+    hostPubB64 = sha256Hex("7k-rta:fbauth:" + roomCode + ":" + hostKey).slice(0, 44);
+    return;
+  }
+  if (savedPrivJwk && typeof savedPrivJwk === "object" && savedPrivJwk.d && savedPrivJwk.x && savedPrivJwk.y) {
+    try {
+      const priv = await subtle.importKey("jwk", { kty: "EC", crv: "P-256", d: savedPrivJwk.d, x: savedPrivJwk.x, y: savedPrivJwk.y, ext: true },
+        { name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
+      const xBytes = b64uDecode(savedPrivJwk.x);
+      const yBytes = b64uDecode(savedPrivJwk.y);
+      if (xBytes.length === 32 && yBytes.length === 32) {
+        const rawPub = new Uint8Array(65);
+        rawPub[0] = 4; rawPub.set(xBytes, 1); rawPub.set(yBytes, 33);
+        hostPrivKey = priv;
+        hostPrivJwk = { d: savedPrivJwk.d, x: savedPrivJwk.x, y: savedPrivJwk.y };
+        hostPubB64 = b64uEncode(rawPub);
+        return;
+      }
+    } catch { }
+  }
+  const pair = await subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const jwk = await subtle.exportKey("jwk", pair.privateKey);
+  const rawPub = await subtle.exportKey("raw", pair.publicKey);
+  hostPrivKey = pair.privateKey;
+  hostPrivJwk = { d: jwk.d, x: jwk.x, y: jwk.y };
+  hostPubB64 = b64uEncode(new Uint8Array(rawPub));
+}
+async function signHostChallenge(message) {
+  if (hostPrivKey && globalThis.crypto?.subtle) {
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, hostPrivKey, new TextEncoder().encode(message));
+    return b64uEncode(new Uint8Array(sig));
+  }
+  return sha256Hex("7k-rta:fbsig:" + roomCode + ":" + hostKey + ":" + message);
+}
+async function verifyHostChallenge(authB64, message, sigB64) {
+  if (!authB64) return true;
+  if (typeof sigB64 !== "string" || !sigB64 || sigB64.length > 160) return false;
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || authB64.length < 60) return false;
+  try {
+    const pubBytes = b64uDecode(authB64);
+    const sigBytes = b64uDecode(sigB64);
+    const key = await subtle.importKey("raw", pubBytes, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, sigBytes, new TextEncoder().encode(message));
+  } catch { return false; }
+}
+function encodeHostId() {
+  if (!roomCode || !hostKey) return "";
+  if (hostPrivJwk?.d && hostPrivJwk?.x && hostPrivJwk?.y) {
+    return roomCode + "." + hostKey + "." + hostPrivJwk.d + "." + hostPrivJwk.x + "." + hostPrivJwk.y;
+  }
+  return roomCode + "." + hostKey;
 }
 function isPlayer() { return seat === 0 || seat === 1; }
 let lobbyMode = "local";
@@ -212,9 +334,6 @@ let customPresets = (() => {
       .map(p => ({ id: p.id.slice(0, 40), name: p.name.trim().slice(0, 32), config: sanitizeConfig(p.config) }));
   } catch { return []; }
 })();
-function saveCustomPresets() {
-  try { localStorage.setItem(presetStoreKey, JSON.stringify(customPresets)); } catch { }
-}
 function allPresets() {
   return [{ id: DEFAULT_PRESET_ID, name: DEFAULT_PRESET_NAME, builtin: true, config: sanitizeConfig(DEFAULT_CONFIG) }, ...customPresets];
 }
@@ -1321,7 +1440,7 @@ function fillPersonalBanPicker(pickerBox, slot) {
     return btn;
   }));
 }
-function renderLobby(saved, waiting) {
+function renderLobby(saved, savedRooms, waiting) {
   if (seat === HOST) lobbyMode = "host";
   const showLobby = !started && !isPlayer();
   $("lobby-panel").hidden = !showLobby;
@@ -1335,7 +1454,7 @@ function renderLobby(saved, waiting) {
   $("mode-local").disabled = seat === HOST && started;
 
   $("spectator-room-box").hidden = !isHostTab;
-  $("resume-hint").hidden = isHostTab || seat !== -1 || !saved?.code;
+  $("resume-hint").hidden = isHostTab || seat !== -1 || (!saved?.code && !savedRooms.length);
   $("resume-quick").disabled = !roster.size;
 
   const presets = allPresets();
@@ -1351,10 +1470,9 @@ function renderLobby(saved, waiting) {
   const badge = $("preset-badge");
   badge.textContent = isExactMatch ?
     (matchedPreset.builtin ? "ค่าเริ่มต้น" : "กำลังใช้งาน") :
-    "ปรับแต่งเอง (ยังไม่บันทึก)";
+    "ปรับแต่งเอง";
   badge.classList.toggle("modified", !isExactMatch);
-  $("preset-update-btn").hidden = isExactMatch || Boolean(matchedPreset.builtin);
-  $("preset-delete-btn").hidden = Boolean(matchedPreset.builtin);
+  $("preset-reset-btn").hidden = isExactMatch && matchedPreset.id === DEFAULT_PRESET_ID;
 
   for (const [id, val] of [
     ["best-of", roomConfig.bestOf],
@@ -1544,14 +1662,25 @@ function render() {
       "ผู้เล่นฝั่ง" + sideLabels[mySide >= 0 ? mySide : seat] + (networkReady ? " · เชื่อมต่อแล้ว" : " · กำลังเชื่อมต่อ");
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(hostStoreKey) || "null"); } catch { }
-  renderLobby(saved, waiting);
+  const savedRooms = loadSavedRooms();
+  const activeSaved = saved && codePattern.test(saved.code) ? saved : (savedRooms[0] || null);
+  renderLobby(activeSaved, savedRooms, waiting);
   $("create").hidden = seat !== -1;
   $("create").disabled = !roster.size;
-  $("resume").hidden = seat !== -1 || !saved?.code;
+  $("resume").hidden = seat !== -1 || !activeSaved?.code;
   $("resume").disabled = !roster.size;
   $("leave").hidden = seat !== HOST || isSpectatorDraft;
   $("room-code").hidden = seat === -1 || isSpectatorDraft;
   if (seat !== -1 && roomCode && !isSpectatorDraft) $("room-code").replaceChildren("ห้อง ", node("b", "", roomCode.slice(0, 4) + "…" + roomCode.slice(-4)));
+  $("host-id-box").hidden = seat !== HOST || isSpectatorDraft || !hostKey;
+  if (seat === HOST && !isSpectatorDraft && hostKey) {
+    const fullId = encodeHostId();
+    $("host-id-value").textContent = hostIdRevealed ? fullId : (roomCode + ".••••••••••••••••••••••••");
+    $("host-id-toggle").textContent = hostIdRevealed ? "ซ่อน ID" : "แสดง ID";
+  }
+  $("host-join-box").hidden = seat !== -1 || isSpectatorDraft;
+  $("host-id-btn").disabled = !roster.size;
+  renderSavedRoomsBox(savedRooms);
   $("invites").hidden = seat !== HOST || isSpectatorDraft;
   if (seat === HOST && !isSpectatorDraft) {
     for (const box of $("invites").children) {
@@ -1670,17 +1799,108 @@ function sendState() {
   for (const channel of seatLinks) if (channel?.open) { try { channel.send(payload); } catch { } }
   saveHost();
 }
-function saveHost() {
-  if (seat !== HOST) return;
-  syncPlayerNames();
+function buildHostSnapshot() {
+  return {
+    code: roomCode,
+    hostKey,
+    privJwk: hostPrivJwk,
+    pubB64: hostPubB64,
+    tokens: tokens.slice(),
+    bound: bound.slice(),
+    moves: moves.slice(),
+    revision,
+    playerNames: playerNames.slice(),
+    competitors: competitors.map(c => ({ name: c.name, score: c.score, globalBans: c.globalBans.slice() })),
+    sideSlots: sideSlots.slice(),
+    roundNumber,
+    roundWinner,
+    started,
+    remaining: timeLeft(),
+    matchRemaining: matchTimeLeft(),
+    config: { ...roomConfig },
+    updatedAt: Date.now()
+  };
+}
+function loadSavedRooms() {
   try {
-    localStorage.setItem(hostStoreKey, JSON.stringify({
-      code: roomCode, tokens, bound, moves, revision, playerNames,
-      competitors: competitors.map(c => ({ name: c.name, score: c.score, globalBans: c.globalBans.slice() })),
-      sideSlots: sideSlots.slice(), roundNumber, roundWinner,
-      started, remaining: timeLeft(),
-      matchRemaining: matchTimeLeft(), config: { ...roomConfig }
-    }));
+    const raw = JSON.parse(localStorage.getItem(hostRoomsStoreKey) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(r => r && typeof r === "object" && codePattern.test(r.code) &&
+      typeof r.hostKey === "string" && r.hostKey.length >= 16 &&
+      Array.isArray(r.tokens) && r.tokens.length === 2)
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+      .slice(0, 10);
+  } catch { return []; }
+}
+function writeSavedRooms(list) {
+  try { localStorage.setItem(hostRoomsStoreKey, JSON.stringify(list.slice(0, 10))); } catch { }
+}
+function deleteSavedRoom(code) {
+  const list = loadSavedRooms();
+  const target = list.find(r => r.code === code);
+  if (!target) return;
+  const hasData = (target.moves && target.moves.length > 0) ||
+    (target.competitors && (target.competitors[0]?.score > 0 || target.competitors[1]?.score > 0));
+  if (hasData && !confirm("ลบข้อมูลห้อง " + code.slice(0, 6) + "… ออกจากเครื่องนี้?")) return;
+  writeSavedRooms(list.filter(r => r.code !== code));
+  try {
+    const active = JSON.parse(localStorage.getItem(hostStoreKey) || "null");
+    if (active?.code === code) localStorage.removeItem(hostStoreKey);
+  } catch { }
+  render();
+}
+function renderSavedRoomsBox(savedRooms) {
+  const box = $("saved-rooms-box");
+  const listEl = $("saved-rooms-list");
+  if (!box || !listEl) return;
+  const visible = seat === -1 && !(seat === HOST && started) && savedRooms.length > 0;
+  box.hidden = !visible;
+  if (!visible) return;
+  listEl.replaceChildren(...savedRooms.map(room => {
+    const row = node("div", "saved-room-item");
+    const info = node("div", "saved-room-info");
+    const slots = validPermutation(room.sideSlots) ? room.sideSlots : [0, 1];
+    const comps = sanitizeCompetitors(room.competitors, room.playerNames);
+    const blueName = comps[slots[0]].name.trim() || sides[0];
+    const redName = comps[slots[1]].name.trim() || sides[1];
+    const scoreText = (room.config?.bestOf > 1 || comps[0].score > 0 || comps[1].score > 0) ?
+      " (" + comps[slots[0]].score + "-" + comps[slots[1]].score + ")" : "";
+    const statusText = room.started ?
+      "ดราฟ " + (room.moves?.length || 0) + " ตา" :
+      "รอเริ่ม";
+    info.append(
+      node("strong", "saved-room-code", room.code.slice(0, 6) + "…" + room.code.slice(-4)),
+      node("span", "saved-room-meta", blueName + " vs " + redName + scoreText + " · รอบ " + (room.roundNumber || 1) + " · " + statusText)
+    );
+    const actions = node("div", "saved-room-actions");
+    const enterBtn = node("button", "mini-btn gold", "เข้าห้อง");
+    enterBtn.type = "button";
+    enterBtn.disabled = !roster.size;
+    enterBtn.onclick = () => createRoom(room);
+    const copyBtn = node("button", "mini-btn", "คัดลอก ID");
+    copyBtn.type = "button";
+    copyBtn.onclick = async () => {
+      const fullId = room.code + "." + room.hostKey +
+        (room.privJwk?.d && room.privJwk?.x && room.privJwk?.y ? "." + room.privJwk.d + "." + room.privJwk.x + "." + room.privJwk.y : "");
+      try { await navigator.clipboard.writeText(fullId); setStatus("คัดลอก ID ห้อง " + room.code.slice(0, 6) + "… แล้ว"); }
+      catch { window.prompt("คัดลอก ID ห้องนี้", fullId); }
+    };
+    const delBtn = node("button", "mini-btn saved-room-del", "ลบ");
+    delBtn.type = "button";
+    delBtn.onclick = () => deleteSavedRoom(room.code);
+    actions.append(enterBtn, copyBtn, delBtn);
+    row.append(info, actions);
+    return row;
+  }));
+}
+function saveHost() {
+  if (seat !== HOST || !roomCode || !hostKey) return;
+  syncPlayerNames();
+  const snapshot = buildHostSnapshot();
+  try {
+    localStorage.setItem(hostStoreKey, JSON.stringify(snapshot));
+    const existing = loadSavedRooms().filter(r => r.code !== roomCode);
+    writeSavedRooms([snapshot, ...existing]);
   } catch { }
 }
 function tick() {
@@ -1780,7 +2000,8 @@ function localMode(message) {
   const matchRem = matchTimeLeft();
   closeEverything();
   seat = -1; lobbyMode = "local"; networkReady = false; pending = false; peerOpen = false;
-  online = [false, false]; roomCode = ""; joinInfo = null; stopped = false;
+  online = [false, false]; roomCode = ""; hostKey = ""; hostPrivKey = null; hostPrivJwk = null; hostPubB64 = "";
+  roomIsNew = false; hostIdRevealed = false; joinInfo = null; stopped = false;
   selected = []; remoteSelected = [[], []];
   setCountdown(remaining);
   setMatchCountdown(matchRem);
@@ -1807,18 +2028,39 @@ function deny(channel, text) {
   try { channel.send({ kind: "denied", text }); } catch { }
   setTimeout(() => { try { channel.close(); } catch { } }, 400);
 }
-function hostData(channel, payload) {
+async function hostData(channel, payload) {
   if (!payload || typeof payload !== "object") return;
   if (payload.kind === "hello") {
     const slot = payload.side;
     const who = typeof payload.cid === "string" ? payload.cid.slice(0, 40) : "";
+    const nonce = typeof payload.nonce === "string" ? payload.nonce.slice(0, 64) : "";
     if ((slot !== 0 && slot !== 1) || !who || payload.token !== tokens[slot]) {
+      if (nonce.length >= 8) {
+        try {
+          const sig = await signHostChallenge(roomCode + ":" + slot + ":" + nonce);
+          if (channel.open) channel.send({ kind: "host-auth", nonce, sig });
+        } catch { }
+      }
       deny(channel, "ลิงก์ไม่ถูกต้องหรือถูกยกเลิกแล้ว ขอลิงก์ใหม่จากผู้ชม");
       return;
     }
     if (bound[slot] && bound[slot] !== who) {
+      if (nonce.length >= 8) {
+        try {
+          const sig = await signHostChallenge(roomCode + ":" + slot + ":" + nonce);
+          if (channel.open) channel.send({ kind: "host-auth", nonce, sig });
+        } catch { }
+      }
       deny(channel, "ลิงก์นี้มีผู้เล่นใช้เข้าห้องแล้ว (ลิงก์ละ 1 คน)");
       return;
+    }
+    let sig = "";
+    if (nonce.length >= 8) {
+      try { sig = await signHostChallenge(roomCode + ":" + slot + ":" + nonce); } catch { }
+    }
+    if (seat !== HOST || !channel.open || (bound[slot] && bound[slot] !== who) || payload.token !== tokens[slot]) return;
+    if (nonce.length >= 8) {
+      try { channel.send({ kind: "host-auth", nonce, sig }); } catch { }
     }
     const old = seatLinks[slot];
     bound[slot] = who;
@@ -1884,7 +2126,11 @@ function openHostPeer() {
     channel.on("open", () => {
       setTimeout(() => { if (channel.slot === undefined && channel.open) deny(channel, "ไม่ได้รับอนุญาต"); }, 8000);
     });
-    channel.on("data", payload => { channel.lastSeen = performance.now(); if (peer === client && payload?.kind !== "ping") hostData(channel, payload); });
+    channel.on("data", payload => {
+      channel.lastSeen = performance.now();
+      if (peer !== client || payload?.kind === "ping") return;
+      channel.rxQueue = (channel.rxQueue || Promise.resolve()).then(() => hostData(channel, payload));
+    });
     channel.on("close", () => hostDropped(channel));
     channel.on("error", () => hostDropped(channel));
   });
@@ -1894,6 +2140,19 @@ function openHostPeer() {
   });
   client.on("error", error => {
     if (peer !== client) return;
+    if (error.type === "unavailable-id" && roomIsNew && hostRetry < 5) {
+      peerOpen = false;
+      hostRetry++;
+      roomCode = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+      tokens = [deriveSlotToken(roomCode, hostKey, 0), deriveSlotToken(roomCode, hostKey, 1)];
+      bound = [null, null];
+      setStatus("รหัสห้องซ้ำ กำลังสุ่มรหัสห้องใหม่…");
+      render();
+      try { client.destroy(); } catch { }
+      peer = null;
+      retryTimer = setTimeout(() => { if (seat === HOST && !peer) openHostPeer(); }, 300);
+      return;
+    }
     if (error.type === "unavailable-id" || error.type === "network" || error.type === "server-error" ||
       error.type === "socket-error" || error.type === "socket-closed") {
       peerOpen = false;
@@ -1911,23 +2170,31 @@ function openHostPeer() {
     }
   });
 }
-function createRoom(saved) {
+async function createRoom(saved) {
   if (!roster.size || seat !== -1) return;
   closeEverything();
   seat = HOST; lobbyMode = "host"; peerOpen = false; hostRetry = 0; networkReady = false;
   online = [false, false]; seatLinks = [null, null]; remoteSelected = [[], []]; selected = []; pending = false;
+  hostIdRevealed = false;
   clearReveal();
   const savedConfig = saved && saved.config && typeof saved.config === "object" ? sanitizeConfig(saved.config) : roomConfig;
   const savedPlan = computeDraftPlan(savedConfig);
   const savedCompetitors = saved ? sanitizeCompetitors(saved.competitors, saved.playerNames) : null;
   const savedSideSlots = saved && validPermutation(saved.sideSlots) ? saved.sideSlots.slice() : [0, 1];
+  let savedJwk = null;
   if (saved && codePattern.test(saved.code) && validHistory(saved.moves, savedPlan.turns, savedPlan.turnEnds, savedPlan.config, savedSideSlots, savedCompetitors)) {
+    roomIsNew = false;
     applyConfig(savedConfig);
     const matchingPreset = allPresets().find(p => configsEqual(p.config, roomConfig));
     if (matchingPreset) selectedPresetId = matchingPreset.id;
     roomCode = saved.code;
-    tokens = saved.tokens; bound = saved.bound || [null, null];
-    moves = saved.moves; revision = (saved.revision || 0) + 1;
+    hostKey = typeof saved.hostKey === "string" && saved.hostKey.length >= 16 ? saved.hostKey : randomToken();
+    savedJwk = saved.privJwk || null;
+    tokens = Array.isArray(saved.tokens) && saved.tokens.length === 2 ? saved.tokens.slice() :
+      [deriveSlotToken(roomCode, hostKey, 0), deriveSlotToken(roomCode, hostKey, 1)];
+    bound = Array.isArray(saved.bound) && saved.bound.length === 2 ? saved.bound.slice() : [null, null];
+    moves = Array.isArray(saved.moves) ? saved.moves.slice() : [];
+    revision = (saved.revision || 0) + 1;
     competitors = savedCompetitors;
     sideSlots = savedSideSlots;
     roundNumber = Number.isSafeInteger(saved.roundNumber) && saved.roundNumber >= 1 && saved.roundNumber <= 999 ? saved.roundNumber : 1;
@@ -1942,8 +2209,11 @@ function createRoom(saved) {
       Math.min(matchMax, Math.max(0, Number.isFinite(savedMatchRem) ? savedMatchRem : matchMax)) : 0);
     setStatus("กำลังเปิดห้องเดิม…");
   } else {
+    roomIsNew = true;
     roomCode = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
-    tokens = [randomToken(), randomToken()]; bound = [null, null];
+    hostKey = randomToken();
+    tokens = [deriveSlotToken(roomCode, hostKey, 0), deriveSlotToken(roomCode, hostKey, 1)];
+    bound = [null, null];
     moves = []; revision = 0; started = false; roundNumber = 1; roundWinner = null;
     syncPlayerNames();
     setCountdown(0);
@@ -1951,10 +2221,15 @@ function createRoom(saved) {
     setStatus("กำลังสร้างห้อง…");
   }
   render();
+  await ensureHostIdentity(savedJwk);
+  if (seat !== HOST) return;
+  saveHost();
+  render();
   openHostPeer();
 }
 function inviteLink(side) {
-  return location.href.split("#")[0] + "#join=" + roomCode + "." + side + "." + tokens[side];
+  return location.href.split("#")[0] + "#join=" + roomCode + "." + side + "." + tokens[side] +
+    (hostPubB64 ? "." + hostPubB64 : "");
 }
 async function copyInvite(slot) {
   const url = inviteLink(slot);
@@ -1980,8 +2255,12 @@ function closeRoom() {
   if (document.fullscreenElement && document.exitFullscreen) {
     document.exitFullscreen().catch(() => { });
   }
+  const closedCode = roomCode;
   for (const channel of seatLinks) { try { channel?.send({ kind: "closed" }); } catch { } }
-  try { localStorage.removeItem(hostStoreKey); } catch { }
+  try {
+    localStorage.removeItem(hostStoreKey);
+    if (closedCode) writeSavedRooms(loadSavedRooms().filter(r => r.code !== closedCode));
+  } catch { }
   setTimeout(() => localMode("ปิดห้องแล้ว"), 150);
 }
 
@@ -2029,13 +2308,41 @@ function connectPlayer(channel) {
   channel.on("open", () => {
     if (link !== channel) return;
     channel.lastSeen = performance.now();
-    channel.send({ kind: "hello", cid, side: joinInfo.side, token: joinInfo.token });
+    channel.hostNonce = randomToken();
+    channel.hostVerified = !joinInfo.auth;
+    channel.send({ kind: "hello", cid, side: joinInfo.side, token: joinInfo.token, nonce: channel.hostNonce });
   });
   channel.on("data", payload => {
     if (link !== channel || !payload || typeof payload !== "object") return;
     channel.lastSeen = performance.now();
     if (payload.kind === "ping") return;
-    if (payload.kind === "denied") {
+    channel.rxQueue = (channel.rxQueue || Promise.resolve()).then(() => handlePlayerPacket(channel, payload));
+  });
+  const dropped = () => {
+    if (link !== channel || stopped) return;
+    retryJoin("หลุดจากห้อง กำลังเชื่อมต่อใหม่…");
+  };
+  channel.on("close", dropped);
+  channel.on("error", dropped);
+}
+async function handlePlayerPacket(channel, payload) {
+  if (link !== channel || !payload || typeof payload !== "object") return;
+  if (payload.kind === "host-auth") {
+    if (!joinInfo.auth) { channel.hostVerified = true; return; }
+    const ok = payload.nonce === channel.hostNonce &&
+      await verifyHostChallenge(joinInfo.auth, joinInfo.code + ":" + joinInfo.side + ":" + channel.hostNonce, payload.sig);
+    if (link !== channel) return;
+    if (ok) { channel.hostVerified = true; return; }
+    try { channel.close(); } catch { }
+    retryJoin("พบผู้แอบอ้างห้อง กำลังรอเจ้าของห้องตัวจริง…");
+    return;
+  }
+  if (joinInfo.auth && !channel.hostVerified) {
+    try { channel.close(); } catch { }
+    retryJoin("พบผู้แอบอ้างห้อง กำลังรอเจ้าของห้องตัวจริง…");
+    return;
+  }
+  if (payload.kind === "denied") {
       stopped = true; networkReady = false;
       setCountdown(0);
       setMatchCountdown(0);
@@ -2103,13 +2410,6 @@ function connectPlayer(channel) {
     if (payload.running === false) { deadline = null; }   // ผู้ชมหยุดเวลาเทิร์นดราฟไว้ (มีคนหลุด)
     setStatus(typeof payload.notice === "string" ? payload.notice.slice(0, 160) : "");
     render();
-  });
-  const dropped = () => {
-    if (link !== channel || stopped) return;
-    retryJoin("หลุดจากห้อง กำลังเชื่อมต่อใหม่…");
-  };
-  channel.on("close", dropped);
-  channel.on("error", dropped);
 }
 function handlePoolClick(event) {
   const activeRevision = revision;
@@ -2208,7 +2508,55 @@ function updateConfigFromLobby(normalizeInputs = false) {
 function resumeSavedRoom() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(hostStoreKey) || "null"); } catch { }
+  if (!saved?.code) saved = loadSavedRooms()[0] || null;
   if (saved) createRoom(saved);
+}
+function parseHostIdInput(raw) {
+  const text = (raw || "").trim();
+  if (!text) return { error: "กรุณาวาง ID ห้องหรือรหัสห้อง" };
+  const savedRooms = loadSavedRooms();
+  if (codePattern.test(text.toUpperCase())) {
+    const code = text.toUpperCase();
+    const found = savedRooms.find(r => r.code === code);
+    return found ? { room: found } : { error: "ไม่พบห้องนี้ในเครื่องนี้ กรุณาวาง ID เจ้าของห้องฉบับเต็ม" };
+  }
+  const match = text.match(hostIdPattern);
+  if (!match) return { error: "รูปแบบ ID ห้องไม่ถูกต้อง" };
+  const code = match[1].toUpperCase();
+  const key = match[2].toLowerCase();
+  const found = savedRooms.find(r => r.code === code);
+  if (found) {
+    if (found.hostKey !== key) return { error: "ID เจ้าของห้องไม่ตรงกับห้องที่บันทึกไว้" };
+    return { room: found };
+  }
+  if (match[3] && match[4] && match[5]) {
+    return {
+      room: {
+        code,
+        hostKey: key,
+        privJwk: { d: match[3], x: match[4], y: match[5] },
+        tokens: [deriveSlotToken(code, key, 0), deriveSlotToken(code, key, 1)],
+        bound: [null, null],
+        moves: [],
+        revision: 0,
+        started: false,
+        config: { ...roomConfig }
+      }
+    };
+  }
+  return { error: "ไม่พบข้อมูลห้องในเครื่องนี้ กรุณาวาง ID เจ้าของห้องฉบับเต็ม" };
+}
+function resumeByHostId() {
+  if (!roster.size || seat !== -1) return;
+  const input = $("host-id-input");
+  const parsed = parseHostIdInput(input?.value);
+  if (parsed.error) {
+    setStatus(parsed.error);
+    if (input) input.focus();
+    return;
+  }
+  if (input) input.value = "";
+  createRoom(parsed.room);
 }
 $("mode-local").onclick = () => {
   if (isPlayer() || started) return;
@@ -2236,68 +2584,14 @@ $("preset-select").onchange = event => {
   sendState();
   render();
 };
-$("preset-new-btn").onclick = () => {
+$("preset-reset-btn").onclick = () => {
   if (isPlayer() || started) return;
-  $("preset-create-row").hidden = false;
-  $("preset-name-input").value = "";
-  $("preset-name-input").focus();
-};
-$("preset-cancel-btn").onclick = () => {
-  $("preset-create-row").hidden = true;
-};
-function saveNewPreset() {
-  if (isPlayer() || started) return;
-  const rawName = $("preset-name-input").value.trim().slice(0, 32);
-  if (!rawName) { $("preset-name-input").focus(); return; }
-  if (rawName === DEFAULT_PRESET_NAME) {
-    setStatus("ไม่สามารถใช้ชื่อซ้ำกับ Preset เริ่มต้น \"" + DEFAULT_PRESET_NAME + "\" ได้");
-    $("preset-name-input").focus();
-    return;
-  }
-  const cfg = readConfigInputs();
-  applyConfig(cfg);
-  const existing = customPresets.find(p => p.name === rawName);
-  if (existing) {
-    existing.config = { ...roomConfig };
-    selectedPresetId = existing.id;
-  } else {
-    const id = "p-" + randomToken().slice(0, 12);
-    customPresets.push({ id, name: rawName, config: { ...roomConfig } });
-    selectedPresetId = id;
-  }
-  saveCustomPresets();
-  $("preset-create-row").hidden = true;
-  setStatus("บันทึก Preset \"" + rawName + "\" แล้ว");
-  render();
-}
-$("preset-save-btn").onclick = saveNewPreset;
-$("preset-name-input").onkeydown = event => {
-  if (event.key === "Enter") { event.preventDefault(); saveNewPreset(); }
-  else if (event.key === "Escape") { $("preset-create-row").hidden = true; }
-};
-$("preset-update-btn").onclick = () => {
-  if (isPlayer() || started) return;
-  const found = customPresets.find(p => p.id === selectedPresetId);
-  if (!found) return;
-  const cfg = readConfigInputs();
-  applyConfig(cfg);
-  found.config = { ...roomConfig };
-  saveCustomPresets();
-  setStatus("อัปเดต Preset \"" + found.name + "\" แล้ว");
-  render();
-};
-$("preset-delete-btn").onclick = () => {
-  if (isPlayer() || started) return;
-  const found = customPresets.find(p => p.id === selectedPresetId);
-  if (!found || !confirm("ลบ Preset \"" + found.name + "\" ?")) return;
-  customPresets = customPresets.filter(p => p.id !== found.id);
-  saveCustomPresets();
   selectedPresetId = DEFAULT_PRESET_ID;
   applyConfig(DEFAULT_CONFIG);
   syncConfigNumberInputs();
   if (seat === HOST) revision++;
   sendState();
-  setStatus("ลบ Preset \"" + found.name + "\" แล้ว");
+  setStatus("คืนค่า Preset เริ่มต้น \"" + DEFAULT_PRESET_NAME + "\" แล้ว");
   render();
 };
 for (const id of ["best-of", "ban1-count", "ban2-count", "ban-seconds", "pick-seconds", "match-minutes", "match-seconds", "pet-ban-count"]) {
@@ -2373,6 +2667,20 @@ $("reset").onclick = resetDraft;
 $("create").onclick = () => createRoom(null);
 $("resume").onclick = resumeSavedRoom;
 $("resume-quick").onclick = resumeSavedRoom;
+$("host-id-btn").onclick = resumeByHostId;
+$("host-id-input").onkeydown = event => {
+  if (event.key === "Enter") { event.preventDefault(); resumeByHostId(); }
+};
+$("host-id-toggle").onclick = () => {
+  hostIdRevealed = !hostIdRevealed;
+  render();
+};
+$("host-id-copy").onclick = async () => {
+  const fullId = encodeHostId();
+  if (!fullId) return;
+  try { await navigator.clipboard.writeText(fullId); setStatus("คัดลอก ID เจ้าของห้องแล้ว · เก็บไว้ส่วนตัว ห้ามส่งให้ผู้อื่น"); }
+  catch { window.prompt("คัดลอก ID เจ้าของห้องนี้", fullId); }
+};
 $("refresh-roster").onclick = () => loadAtlasRoster(true);
 $("leave").onclick = closeRoom;
 for (const box of $("invites").children) {
@@ -2400,7 +2708,7 @@ window.addEventListener("beforeunload", event => {
 {
   const match = location.hash.match(joinPattern);
   if (match) {
-    joinInfo = { code: match[1], side: Number(match[2]), token: match[3] };
+    joinInfo = { code: match[1], side: Number(match[2]), token: match[3], auth: match[4] || "" };
     seat = joinInfo.side; roomCode = joinInfo.code;
     lastStatus = "กำลังโหลดฮีโร่ แล้วจะเข้าห้องให้อัตโนมัติ";
   }

@@ -32,7 +32,7 @@ The user-facing UI text is **Thai**. Keep all new UI strings in Thai and match t
 ### Draft core & room configuration (`main.js`)
 - Config & Presets:
   - `DEFAULT_PRESET_ID = "sennon-cup"` (`"เสนนท์ คัพ"`), `DEFAULT_CONFIG`, `sanitizeConfig(raw)`, `isValidConfigPayload(raw)`, `normalizeBestOf(rawVal)`, `configsEqual(a, b)`.
-  - Custom presets persisted in `localStorage` (`presetStoreKey = "7k-rta-presets"`), managed via `allPresets()`, `saveCustomPresets()`, `saveNewPreset()`.
+  - Custom presets persisted read-only in `localStorage` (`presetStoreKey = "7k-rta-presets"`, loaded into `customPresets`); saving new presets and deleting existing presets is disabled in the UI, leaving `"เสนนท์ คัพ"` (`DEFAULT_PRESET_ID`) as the standard default (`#preset-reset-btn` restores defaults).
   - `computeDraftPlan(raw)` / `applyConfig(raw)` expands `roomConfig` into `phases` and `turns` (`{side, action, phase, count, entity}`, where `entity` is `"hero"` or `"pet"`), plus `turnEnds` (valid history lengths), `totalBans`, `totalPetBans`, `heroTurnsCount`, `petTurnsCount`.
 - Series & Competitor state:
   - `competitors`: `[{ name, score, globalBans }, { name, score, globalBans }]` keyed by invite slot (`0` / `1`), validated by `sanitizeCompetitors()` and `isValidCompetitorsPayload()`.
@@ -64,22 +64,23 @@ The user-facing UI text is **Thai**. Keep all new UI strings in Thai and match t
 ### Networking (PeerJS / WebRTC, public broker `0.peerjs.com`)
 - PeerJS loaded from `cdn.jsdelivr.net/npm/peerjs@1.5.5`. Options in `peerOptions`.
 - Room peer id = `roomPrefix + roomCode` (`"7k-rta-"` + 16 hex chars). Only the host registers this id.
-- Invite link format: `<page-url>#join=<ROOMCODE>.<slot>.<token>` — parsed by `joinPattern`. Built by `inviteLink(slot)`.
+- Invite link format: `<page-url>#join=<ROOMCODE>.<slot>.<token>.<hostPubB64>` — parsed by `joinPattern`. Built by `inviteLink(slot)`. `<hostPubB64>` carries the host's ECDSA P-256 public key so players can authenticate the real room owner via per-connection nonce challenge (`host-auth`).
+- Host identity & room storage: each room generates a secret `hostKey` and ECDSA P-256 keypair (`ensureHostIdentity()`, fallback SHA-256 proof if `crypto.subtle` is absent). The copyable Owner ID (`encodeHostId()`, parsed by `hostIdPattern` / `parseHostIdInput()`) allows only the room owner to reopen/resume the room, and saved rooms are persisted in `localStorage` (`hostStoreKey` + `hostRoomsStoreKey`, up to 10 rooms).
 - Client identity: `cid`, random per browser tab, stored in `sessionStorage` (survives reload in the same tab → seamless rejoin).
 
-**Host-side functions:** `createRoom(saved)`, `openHostPeer()`, `hostData(channel, payload)`, `hostDropped(channel)`, `hostNetworkChanged()`, `sendState()`, `saveHost()`, `copyInvite(slot)`, `renewInvite(slot)`, `closeRoom()`, `deny(channel, text)`.
-Host keeps: `roomCode`, `tokens[2]`, `bound[2]` (cid per invite slot), `seatLinks[2]` (open DataConnection per invite slot), `remoteSelected[2]` (live previews indexed by draft side `0|1`), `online[2]` (indexed by invite slot).
+**Host-side functions:** `createRoom(saved)`, `openHostPeer()`, `hostData(channel, payload)`, `hostDropped(channel)`, `hostNetworkChanged()`, `sendState()`, `saveHost()`, `loadSavedRooms()`, `renderSavedRoomsBox()`, `resumeByHostId()`, `copyInvite(slot)`, `renewInvite(slot)`, `closeRoom()`, `deny(channel, text)`.
+Host keeps: `roomCode`, `hostKey`, `hostPrivKey`, `hostPrivJwk`, `hostPubB64`, `tokens[2]`, `bound[2]` (cid per invite slot), `seatLinks[2]` (open DataConnection per invite slot), `remoteSelected[2]` (live previews indexed by draft side `0|1`), `online[2]` (indexed by invite slot).
 
-**Player-side functions:** `joinRoom()`, `connectPlayer(channel)`, `retryJoin(message)`. Player keeps `joinInfo`, `link`, `stopped` (true after `denied`/`closed` → no more retries), `playerSide()`.
+**Player-side functions:** `joinRoom()`, `connectPlayer(channel)`, `handlePlayerPacket(channel, payload)`, `retryJoin(message)`. Player keeps `joinInfo` (`code`, `side`, `token`, `auth`), `link`, `stopped` (true after verified `denied`/`closed` → no more retries), `playerSide()`.
 
-**Shared:** `closeEverything()`, `localMode(message)`, `isPlayer()`.
+**Shared:** `closeEverything()`, `localMode(message)`, `isPlayer()`, `sha256Hex()`, `deriveSlotToken()`, `signHostChallenge()`, `verifyHostChallenge()`.
 
 ### Message protocol (JSON over PeerJS DataConnection, `serialization: "json"`)
 
 Player → Host:
 | kind | fields | meaning |
 |---|---|---|
-| `hello` | `cid, side, token` | first message (`side` carries invite slot `0|1`); host checks token + slot binding |
+| `hello` | `cid, side, token, nonce` | first message (`side` carries invite slot `0|1`, `nonce` is per-channel random challenge); host checks token + slot binding and replies with signed `host-auth` |
 | `preview` | `ids, revision` | current tentative selection (host maps `channel.slot` → `sideSlots.indexOf(slot)`, shows to spectator only, also used for timeout lock) |
 | `move` | `ids, revision` | confirm selection for the current turn |
 | `ping` | — | heartbeat |
@@ -87,6 +88,7 @@ Player → Host:
 Host → Player:
 | kind | fields | meaning |
 |---|---|---|
+| `host-auth` | `nonce, sig` | ECDSA P-256 signature over `<roomCode>:<slot>:<nonce>`; player rejects `state`/`denied`/`closed` until `hostVerified === true` |
 | `state` | `moves, revision, playerNames, competitors, sideSlots, roundNumber, roundWinner, started, remaining, matchRemaining, revealRemaining, notice, online, running, config` | full authoritative snapshot; `running:false` = draft turn timer paused (`deadline = null`) |
 | `denied` | `text` | rejected (bad/renewed token, link already used, kicked); client stops retrying |
 | `closed` | — | host closed the room |
@@ -100,7 +102,7 @@ Rules when touching the protocol:
 ### Disconnect handling
 - WebRTC often does not fire `close` when the other side closes the tab, so there is a **heartbeat**: both sides `ping` every 2 s; silence > 8 s = dropped (`hostDropped` on host, `retryJoin` on player).
 - Players retry every 3 s while not `stopped`. Host retries opening its peer id (e.g. `unavailable-id` after a refresh) up to 15 times.
-- Host persists the room + series + config to `localStorage` (`hostStoreKey = "7k-rta-host-room"`) on every `sendState()`; the lobby shows **"กลับเข้าห้องเดิม"** to resume it. `closeRoom()` clears it.
+- Host persists rooms + series + config + host credentials (`hostKey`, `privJwk`, `pubB64`) to `localStorage` (`hostStoreKey = "7k-rta-host-room"` and `hostRoomsStoreKey = "7k-rta-host-rooms"`) on every `sendState()`; the lobby shows **"กลับเข้าห้องเดิม"**, **"ID ห้องที่บันทึกไว้ในเครื่องนี้"**, and **"กลับเข้าห้องด้วย ID ของตัวเอง"** (`resumeByHostId()`). `closeRoom()` clears the closed room. On `unavailable-id` for a brand-new room (`roomIsNew`), host automatically regenerates a fresh `roomCode` to avoid room ID collisions.
 
 ## Coding conventions
 
